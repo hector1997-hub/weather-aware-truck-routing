@@ -64,6 +64,13 @@ async function postJson<T>(path: string, payload: unknown): Promise<T> {
   return body as T;
 }
 
+/** GET /api/health/. Waits up to 90 s, because a sleeping free-tier server takes a while to boot. */
+export async function checkHealth(): Promise<true> {
+  const response = await fetch(`${API_URL}/api/health/`, { signal: AbortSignal.timeout(90_000) });
+  if (!response.ok) throw new Error(`Health check failed (HTTP ${response.status})`);
+  return true;
+}
+
 export function planTrip(request: PlanRequest): Promise<PlanResponse> {
   return postJson<PlanResponse>("/api/plan/", request);
 }

@@ -12,6 +12,27 @@ import type { PlanRequest, PlanResponse } from "./api/types";
 import { PlanForm } from "./components/PlanForm";
 import { RouteCard } from "./components/RouteCard";
 import { RouteMap } from "./components/RouteMap";
+import { useServerStatus } from "./hooks/useServerStatus";
+import type { ServerStatus } from "./lib/serverStatus";
+
+function ServerStatusNotice({ status }: { status: ServerStatus }) {
+  if (status === "waking") {
+    return (
+      <Alert severity="info" sx={{ mb: 1.5 }}>
+        Waking up the server… It runs on a free plan that sleeps when idle, so the first request can take up
+        to a minute. You can fill in the form meanwhile.
+      </Alert>
+    );
+  }
+  if (status === "unreachable") {
+    return (
+      <Alert severity="warning" sx={{ mb: 1.5 }}>
+        The planning server is not answering yet. Try planning a trip anyway, or reload the page in a minute.
+      </Alert>
+    );
+  }
+  return null;
+}
 
 function Results({
   plan,
@@ -62,6 +83,7 @@ function Results({
 export default function App() {
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null);
   const [hoveredRouteId, setHoveredRouteId] = useState<string | null>(null);
+  const serverStatus = useServerStatus();
 
   const mutation = useMutation<PlanResponse, Error, PlanRequest>({
     mutationFn: planTrip,
@@ -106,6 +128,7 @@ export default function App() {
         </Box>
         <Divider />
         <Box sx={{ p: 2.5 }} aria-live="polite">
+          {!plan && !error && <ServerStatusNotice status={serverStatus} />}
           {error && (
             <Alert severity="error" sx={{ mb: 1.5 }}>
               {error.message}
@@ -118,7 +141,9 @@ export default function App() {
           )}
           {mutation.isPending && (
             <Typography variant="body2" color="text.secondary">
-              Getting routes and the forecast for every checkpoint…
+              {serverStatus === "ready"
+                ? "Getting routes and the forecast for every checkpoint…"
+                : "Waking up the server, then getting routes and the forecast for every checkpoint…"}
             </Typography>
           )}
           {!mutation.isPending && plan && (
@@ -138,7 +163,7 @@ export default function App() {
       </Box>
       <Box
         component="main"
-        sx={{ position: "relative", flex: 1, height: { xs: "55vh", md: "auto" }, order: { xs: 1, md: 2 } }}
+        sx={{ position: "relative", flex: { md: 1 }, height: { xs: "55vh", md: "auto" }, order: { xs: 1, md: 2 } }}
       >
         {mutation.isPending && <LinearProgress sx={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 2 }} />}
         <RouteMap plan={mutation.isPending ? null : plan} activeRouteId={activeRouteId} onSelectRoute={toggleSelected} />

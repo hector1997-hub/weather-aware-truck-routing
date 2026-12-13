@@ -6,7 +6,11 @@ import { RISK_COLORS, RISK_LEVELS } from "../lib/risk";
 
 export function RiskLegend() {
   return (
-    <Paper elevation={2} sx={{ position: "absolute", left: 12, bottom: 32, px: 1.5, py: 1, opacity: 0.95 }}>
+    // Hidden on small screens: the map is short there and the weather panel already shows the risk colors.
+    <Paper
+      elevation={2}
+      sx={{ display: { xs: "none", md: "block" }, position: "absolute", left: 12, bottom: 32, px: 1.5, py: 1, opacity: 0.95 }}
+    >
       <Typography variant="caption" sx={{ fontWeight: 700 }} component="div">
         Checkpoint risk
       </Typography>
