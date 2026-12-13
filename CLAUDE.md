@@ -13,12 +13,16 @@ The full brief is in `promt.md` (untracked; the user's file, don't commit or edi
   - `routing/services/routing_provider.py`: `RoutingProvider` (ORS hgv / OSRM+Nominatim) and
     detour alternatives when fewer than 3 routes come back.
   - `routing/services/weather.py`: Open-Meteo multi-location client with per-hour cache.
-  - `routing/planner.py`: orchestration. `routing/views.py`: `POST /api/plan/`.
+  - `routing/planner.py`: orchestration. `routing/views.py`: `POST /api/plan/`, `POST /api/heatmap/`.
+  - `routing/corridor.py`: grid of points within 40 km of the routes (≤ 300).
+  - `routing/heatmap.py`: corridor stored per `plan_id` (cache) + 0-48 h series and risk arrays.
 - `frontend/`: React 19 + Vite + TS, react-map-gl/maplibre, MUI, TanStack Query.
   - `src/api/`: types mirroring the backend JSON, `planTrip` + `toApiError` (DRF errors -> UI).
   - `src/lib/`: pure, unit-tested helpers (validation, formatting, GeoJSON builders, colors).
   - `src/components/`: `PlanForm`, `RouteCard` + `RiskBar`, `RouteMap` (GeoJSON layers, no DOM
-    markers per point), `RiskLegend`. `App.tsx` holds selection/hover state.
+    markers per point), `RiskLegend`, `WeatherHeatmap` (heatmap layer + slider panel; slider only
+    swaps the `heatmap-weight` property key). `App.tsx` holds selection/hover state.
+  - `src/lib/maplibreWorker.ts`: sets maplibre's worker URL (dev serves it as an untouched blob).
 
 ## Commands
 - Backend (from `backend/`): tests `.venv/Scripts/python -m pytest`, server

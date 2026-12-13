@@ -59,6 +59,10 @@ What the UI does:
   average risk and why it is (not) recommended.
 - Friendly messages for invalid input, unknown places, no routes, all routes No Travel,
   upstream outage (502) and backend unreachable.
+- **Weather heatmap** (panel at the top-left of the map): forecast for the corridor around the
+  routes from now to +48 h. Slider with the date/time, play/pause animation, variable selector
+  (risk, wind, rain, snow) with its legend, an on/off switch, a band on the slider showing when
+  the truck is on the road, and a 🚚 marker at the truck's estimated position for the selected hour.
 
 ### Routing provider
 
@@ -129,6 +133,20 @@ Response (abridged):
 }
 ```
 
+`POST /api/heatmap/` with `{"plan_id": "<from /api/plan/>"}` returns the corridor forecast:
+
+```jsonc
+{
+  "plan_id": "…", "start_time": "2026-12-14T08:00:00+00:00",  // hour 0 = current UTC hour
+  "hours": 49, "spacing_km": 27.3, "radius_km": 40, "load_weight_lb": 35000,
+  "points": [[33.0, -97.0], ...],          // [lat, lon], up to 300
+  "wind": [[...per point...], ...],        // [hour][point], mph
+  "rain": [[...]], "snow": [[...]],        // in/h
+  "risk": [[0, 2, ...], ...]               // 0 Low … 4 No Travel
+}
+```
+404 if the plan expired (plans are kept 1 h), 400 for a malformed id, 502 if Open-Meteo fails.
+
 ## Risk rules
 
 | Condition | Low | Moderate | High | Severe | No Travel |
@@ -180,6 +198,34 @@ Ranking: (1) fewer Severe miles, (2) fewer High miles, (3) lower average risk, (
   UTC forecast hour, 30 min TTL (`WEATHER_CACHE_SECONDS`). One fetch stores every hour for that
   location. All checkpoints of all routes go in one batched multi-location request
   (up to 50 locations per request).
+
+### Weather heatmap
+
+- **Separate endpoint.** `/api/plan/` builds the corridor grid (a few ms), stores it in the cache
+  under a `plan_id` and returns. The frontend then calls `/api/heatmap/` once, so the routes show
+  up without waiting for ~300 extra forecasts and the client never re-sends route geometries.
+- **Corridor grid:** points within 40 km of any route on a uniform km grid. Spacing starts at
+  max(8 km, √(2·r·L/300)) and grows by 12% until there are ≤ 300 points (Dallas → Denver: ~280
+  points at ~27 km). Route lookups use a bucketed spatial index. Points are rounded to 2 decimals.
+- **Weather:** hourly wind, rain + showers and snowfall for hours 0–48 from the current UTC hour,
+  via `start_hour`/`end_hour`. Multi-location requests of 100 points run in parallel (~1.2 s for
+  300 points). The raw series is cached per corridor (hash of the points) and start hour.
+- **Risk in the heatmap uses the user's cargo weight**, like the checkpoints, so a color means the
+  same thing on a cell and on a checkpoint: what *this* truck would face there at that hour. It is
+  computed from unrounded values (values are rounded only for transport).
+- **Responses are gzip-compressed** (`GZipMiddleware`): ~200 KB → ~21 KB.
+- **Smooth slider:** the GeoJSON source is set once per search, with every hour and variable stored
+  in each point's properties (e.g. `wind12`, precomputed as 0–1 weights). The slider only changes
+  which property `heatmap-weight` reads; it never re-sends data or makes requests. Map updates are
+  throttled to one per animation frame, and the slider state lives in the heatmap component, so
+  moving it doesn't re-render the route cards. Measured on a production build: 48 slider steps in
+  ~0.5 s with no main-thread task over 50 ms.
+- **Colors match the risk scale:** each variable's value is mapped piecewise-linearly so its
+  Moderate/High/Severe/No Travel thresholds land on weights 0.25/0.5/0.75/1, and the heatmap
+  intensity is set so a uniform field of weight *w* renders at density ≈ *w*. The blur radius is
+  2× the grid spacing at every zoom.
+- **Open-Meteo quota:** each location counts as one call, so a search costs ~300 (heatmap) + the
+  checkpoints. The free tier (10,000 calls/day) allows roughly 25 uncached searches per day.
 
 ### Three route options
 
