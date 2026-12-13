@@ -1,0 +1,27 @@
+# Render Blueprint: New > Blueprint, pick this repo. Creates the Django API on the free plan.
+services:
+  - type: web
+    name: weather-aware-truck-routing-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # One worker on purpose: the plan -> heatmap hand-off and the weather cache live in process
+    # memory (LocMemCache). Threads give concurrency without splitting that memory.
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --threads 8 --timeout 60
+    healthCheckPath: /api/health/
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_ALLOWED_HOSTS
+        value: .onrender.com
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false # your Vercel URL, e.g. https://weather-aware-truck-routing.vercel.app
+      - key: ORS_API_KEY
+        sync: false # free key from openrouteservice.org (truck routing + geocoding)
+      - key: NOMINATIM_USER_AGENT
+        value: weather-aware-truck-routing/0.1

@@ -10,6 +10,13 @@ from routing.services.routing_provider import GeocodingError, RoutingError, get_
 from routing.services.weather import WeatherError, get_weather_client
 
 
+class HealthView(APIView):
+    """GET /api/health/ — cheap liveness check (Render health check, frontend wake-up ping)."""
+
+    def get(self, request: Request) -> Response:
+        return Response({"status": "ok"})
+
+
 class PlanView(APIView):
     """POST /api/plan/ — rank route options by weather risk at each checkpoint's ETA."""
 

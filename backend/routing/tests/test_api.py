@@ -41,7 +41,11 @@ class FakeProvider(RoutingProvider):
 
     def routes(self, origin, destination, via=None):  # type: ignore[no-untyped-def]
         # route-1: fastest but crosses strong wind at lon -100; route-2 and -3 are calm.
-        return [north_route(100, 2, -100.0), north_route(100, 3, -101.0), north_route(110, 2.5, -102.0)]
+        return [
+            north_route(100, 2, -100.0),
+            north_route(100, 3, -101.0),
+            north_route(110, 2.5, -102.0),
+        ]
 
 
 class FakeWeather:
@@ -94,7 +98,11 @@ def test_plan_ranks_routes_and_returns_checkpoints(api: APIClient) -> None:
     best, _, worst = data["routes"]
     assert best["recommended"] and not best["not_recommended"]
     assert worst["not_recommended"] and worst["max_risk_level"] == "No Travel"
-    assert [r["status"] for r in data["routes"]] == ["Recommended", "Alternative", "Not recommended"]
+    assert [r["status"] for r in data["routes"]] == [
+        "Recommended",
+        "Alternative",
+        "Not recommended",
+    ]
     assert worst["miles_by_level"]["No Travel"] == pytest.approx(100)
     assert best["geometry"]["type"] == "LineString"
 
@@ -103,7 +111,15 @@ def test_plan_ranks_routes_and_returns_checkpoints(api: APIClient) -> None:
     assert cp["risk_level"] == "No Travel"
     assert cp["causes"] == ["wind+load"]
     assert cp["load_rule_applied"] is True
-    assert {"lat", "lon", "eta", "timezone", "wind_mph", "rain_in_per_hr", "snow_in_per_hr"} <= cp.keys()
+    assert {
+        "lat",
+        "lon",
+        "eta",
+        "timezone",
+        "wind_mph",
+        "rain_in_per_hr",
+        "snow_in_per_hr",
+    } <= cp.keys()
     assert len(best["checkpoints"]) == 5  # 25, 50, 75, 100, 110
 
 
@@ -156,3 +172,9 @@ def test_unknown_place_returns_400(api: APIClient) -> None:
     response = api.post("/api/plan/", payload(origin="Atlantis"), format="json")
     assert response.status_code == 400
     assert "Atlantis" in response.json()["detail"]
+
+
+def test_health_check() -> None:
+    response = APIClient().get("/api/health/")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
