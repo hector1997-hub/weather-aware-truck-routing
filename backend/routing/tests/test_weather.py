@@ -14,6 +14,7 @@ def forecast(hours: int = 6, *, snow_unit: str = "cm", wind: float = 10.0) -> di
     """One location's Open-Meteo payload: values grow by hour so we can tell hours apart."""
     times = [int((T0 + timedelta(hours=h)).timestamp()) for h in range(hours)]
     return {
+        "timezone": "America/Denver",
         "hourly_units": {
             "time": "unixtime",
             "wind_speed_10m": "mp/h",
@@ -67,6 +68,8 @@ def test_multiple_locations_in_one_request_and_values_at_eta_hour() -> None:
     assert denver.rain_in_per_hr == pytest.approx(0.2 + 0.01)  # rain + showers
     assert dallas.forecast_time == T0 + timedelta(hours=4)
     assert dallas.wind_mph == pytest.approx(34)
+    assert denver.timezone == "America/Denver"
+    assert params["timezone"] == "auto"
 
 
 def test_snowfall_in_cm_is_converted_to_inches() -> None:

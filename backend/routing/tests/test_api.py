@@ -86,6 +86,7 @@ def test_plan_ranks_routes_and_returns_checkpoints(api: APIClient) -> None:
     # 47 mph + 35,000 lb -> No Travel on route-1, so it goes last.
     # route-2 and route-3 are both all-Low; route-3 is faster (2.5 h < 3 h).
     assert data["recommended_route_id"] == "route-3"
+    assert data["recommendation_reason"] == "Same weather risk; fastest (2h 30m vs 3h 00m)."
     assert [r["id"] for r in data["routes"]] == ["route-3", "route-2", "route-1"]
     assert [r["rank"] for r in data["routes"]] == [1, 2, 3]
 
@@ -101,7 +102,7 @@ def test_plan_ranks_routes_and_returns_checkpoints(api: APIClient) -> None:
     assert cp["risk_level"] == "No Travel"
     assert cp["causes"] == ["wind+load"]
     assert cp["load_rule_applied"] is True
-    assert {"lat", "lon", "eta", "wind_mph", "rain_in_per_hr", "snow_in_per_hr"} <= cp.keys()
+    assert {"lat", "lon", "eta", "timezone", "wind_mph", "rain_in_per_hr", "snow_in_per_hr"} <= cp.keys()
     assert len(best["checkpoints"]) == 5  # 25, 50, 75, 100, 110
 
 

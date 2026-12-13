@@ -1,6 +1,11 @@
 import pytest
 
-from routing.recommend import rank_routes, recommended_route_id, summarize_route
+from routing.recommend import (
+    rank_routes,
+    recommendation_reason,
+    recommended_route_id,
+    summarize_route,
+)
 from routing.risk import RiskLevel
 
 L, M, H, S, N = (
@@ -76,3 +81,27 @@ def test_float_noise_does_not_decide_ties() -> None:
     a = summarize_route("a", [(0.1, S), (0.2, S)], duration_s=200)  # 0.30000000000000004
     b = summarize_route("b", [(0.3, S)], duration_s=100)
     assert ids(rank_routes([a, b])) == ["b", "a"]
+
+
+@pytest.mark.parametrize(
+    ("a_tramos", "a_time", "b_tramos", "b_time", "reason"),
+    [
+        ([(5, S), (95, L)], 999, [(10, S), (90, L)], 100, "Fewest Severe miles (5 vs 10 mi)."),
+        ([(20, H), (80, M)], 999, [(30, H), (70, L)], 100, "Same Severe miles; fewest High miles (20 vs 30 mi)."),
+        ([(20, H), (80, L)], 999, [(20, H), (80, M)], 100, "Same Severe and High miles; lowest average risk (0.40 vs 1.20)."),
+        ([(100, M)], 3600, [(100, M)], 5400, "Same weather risk; fastest (1h 00m vs 1h 30m)."),
+        ([(100, L)], 100, [(1, N), (99, L)], 50, "The other routes have No Travel segments."),
+        ([(100, L)], 999, [(0.4, S), (99.6, L)], 100, "Fewest Severe miles (0 vs 0.4 mi)."),
+    ],
+)
+def test_recommendation_reason_names_the_deciding_criterion(
+    a_tramos, a_time, b_tramos, b_time, reason  # type: ignore[no-untyped-def]
+) -> None:
+    ranked = rank_routes([summarize_route("b", b_tramos, b_time), summarize_route("a", a_tramos, a_time)])
+    assert ranked[0].route_id == "a"
+    assert recommendation_reason(ranked) == reason
+
+
+def test_no_reason_when_nothing_is_recommended() -> None:
+    ranked = rank_routes([summarize_route("a", [(1, N)], 10)])
+    assert recommendation_reason(ranked) is None

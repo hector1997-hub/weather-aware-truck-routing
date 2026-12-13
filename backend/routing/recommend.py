@@ -61,6 +61,46 @@ def rank_routes(summaries: Iterable[RouteSummary]) -> list[RouteSummary]:
     return sorted(summaries, key=RouteSummary.sort_key)
 
 
+def _miles(value: float) -> str:
+    return f"{value:.0f}" if value >= 10 or value == int(value) else f"{value:.1f}"
+
+
+def _hours(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    return f"{minutes // 60}h {minutes % 60:02d}m"
+
+
+def recommendation_reason(ranked: Sequence[RouteSummary]) -> str | None:
+    """Why the top route beats the runner-up: the first ranking criterion that separates them."""
+    if not ranked or ranked[0].has_no_travel:
+        return None
+    best = ranked[0]
+    if len(ranked) == 1:
+        return "Only route available."
+    other = ranked[1]
+    if other.has_no_travel:
+        return "The other routes have No Travel segments."
+
+    best_key, other_key = best.sort_key(), other.sort_key()
+    if best_key[1] != other_key[1]:
+        return f"Fewest Severe miles ({_miles(best_key[1])} vs {_miles(other_key[1])} mi)."
+    if best_key[2] != other_key[2]:
+        return (
+            f"Same Severe miles; fewest High miles ({_miles(best_key[2])} vs {_miles(other_key[2])} mi)."
+        )
+    if best_key[3] != other_key[3]:
+        return (
+            "Same Severe and High miles; lowest average risk "
+            f"({best.average_risk:.2f} vs {other.average_risk:.2f})."
+        )
+    if best_key[4] != other_key[4]:
+        return (
+            f"Same weather risk; fastest ({_hours(best.duration_s)} vs "
+            f"{_hours(other.duration_s)})."
+        )
+    return "Tied with the next route on risk and travel time."
+
+
 def recommended_route_id(ranked: Sequence[RouteSummary]) -> str | None:
     """The top-ranked route, unless every route has a No Travel tramo."""
     if not ranked or ranked[0].has_no_travel:

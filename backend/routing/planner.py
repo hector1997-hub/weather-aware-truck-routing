@@ -6,7 +6,13 @@ from typing import Any
 
 from routing.checkpoints import Checkpoint, build_checkpoints
 from routing.geo import METERS_PER_MILE
-from routing.recommend import RouteSummary, rank_routes, recommended_route_id, summarize_route
+from routing.recommend import (
+    RouteSummary,
+    rank_routes,
+    recommendation_reason,
+    recommended_route_id,
+    summarize_route,
+)
 from routing.risk import CheckpointRisk, assess_checkpoint
 from routing.services.routing_provider import (
     Location,
@@ -69,6 +75,7 @@ def plan_trip(
         "interval_miles": request.interval_miles,
         "provider": provider.name,
         "recommended_route_id": best,
+        "recommendation_reason": recommendation_reason(ranked),
         "routes": [
             _route_json(s, rank, best, routes_by_id[s.route_id], assessed[s.route_id], request)
             for rank, s in enumerate(ranked, start=1)
@@ -140,6 +147,7 @@ def _checkpoint_json(item: AssessedCheckpoint) -> dict[str, Any]:
         "segment_miles": round(cp.segment_miles, 2),
         "eta": cp.eta.isoformat(),
         "forecast_time": wx.forecast_time.isoformat(),
+        "timezone": wx.timezone,
         "wind_mph": round(wx.wind_mph, 1),
         "rain_in_per_hr": round(wx.rain_in_per_hr, 3),
         "snow_in_per_hr": round(wx.snow_in_per_hr, 3),

@@ -7,6 +7,8 @@
 - Snowfall's native unit is cm. Checked against the live API (2026-12-13): with
   `precipitation_unit=inch` it comes back as "inch". We still read `hourly_units` and convert
   (cm/mm -> in), so a change on Open-Meteo's side can't silently skew the snow risk.
+- `timezone=auto` gives each location's IANA timezone (times stay unix/UTC), so the UI can
+  show checkpoint ETAs in local time when a trip crosses timezones.
 - Each checkpoint uses the forecast hour nearest to its ETA. Precipitation values are the
   sum over the preceding hour, i.e. an hourly rate.
 """
@@ -39,6 +41,7 @@ class WeatherSample:
     rain_in_per_hr: float
     snow_in_per_hr: float
     forecast_time: datetime  # the forecast hour (UTC) that was used
+    timezone: str = "UTC"  # IANA timezone of the location, e.g. "America/Denver"
 
 
 @dataclass(frozen=True)
@@ -110,7 +113,7 @@ class WeatherClient:
             "hourly": ",".join(HOURLY_VARIABLES),
             "wind_speed_unit": "mph",
             "precipitation_unit": "inch",
-            "timezone": "GMT",
+            "timezone": "auto",
             "timeformat": "unixtime",
             "forecast_days": FORECAST_DAYS,
         }
@@ -133,6 +136,7 @@ class WeatherClient:
         location: tuple[float, float], forecast: dict[str, Any]
     ) -> dict[str, WeatherSample]:
         hourly, units = forecast["hourly"], forecast["hourly_units"]
+        timezone = forecast.get("timezone") or "UTC"
         entries = {}
         for i, timestamp in enumerate(hourly["time"]):
             hour = datetime.fromtimestamp(timestamp, tz=UTC)
@@ -143,6 +147,7 @@ class WeatherClient:
                 rain_in_per_hr=rain + showers,
                 snow_in_per_hr=_convert(hourly["snowfall"][i], units["snowfall"], _TO_INCHES, "snowfall"),
                 forecast_time=hour,
+                timezone=timezone,
             )
         return entries
 
