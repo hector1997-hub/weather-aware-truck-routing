@@ -70,6 +70,14 @@ def _hours(seconds: float) -> str:
     return f"{minutes // 60}h {minutes % 60:02d}m"
 
 
+def _risk(value: float, other: float) -> str:
+    """Average risk with 2 decimals, or more when 2 would make two different values look equal."""
+    for decimals in range(2, _RISK_DECIMALS + 1):
+        if f"{value:.{decimals}f}" != f"{other:.{decimals}f}":
+            return f"{value:.{decimals}f}"
+    return f"{value:.{_RISK_DECIMALS}f}"
+
+
 def recommendation_reason(ranked: Sequence[RouteSummary]) -> str | None:
     """Why the top route beats the runner-up: the first ranking criterion that separates them."""
     if not ranked or ranked[0].has_no_travel:
@@ -86,17 +94,17 @@ def recommendation_reason(ranked: Sequence[RouteSummary]) -> str | None:
         return f"Fewest Severe miles ({_miles(best_key[1])} vs {_miles(other_key[1])} mi)."
     if best_key[2] != other_key[2]:
         return (
-            f"Same Severe miles; fewest High miles ({_miles(best_key[2])} vs {_miles(other_key[2])} mi)."
+            f"Same Severe miles; fewest High miles "
+            f"({_miles(best_key[2])} vs {_miles(other_key[2])} mi)."
         )
     if best_key[3] != other_key[3]:
         return (
             "Same Severe and High miles; lowest average risk "
-            f"({best.average_risk:.2f} vs {other.average_risk:.2f})."
+            f"({_risk(best_key[3], other_key[3])} vs {_risk(other_key[3], best_key[3])})."
         )
     if best_key[4] != other_key[4]:
         return (
-            f"Same weather risk; fastest ({_hours(best.duration_s)} vs "
-            f"{_hours(other.duration_s)})."
+            f"Same weather risk; fastest ({_hours(best.duration_s)} vs {_hours(other.duration_s)})."
         )
     return "Tied with the next route on risk and travel time."
 

@@ -87,17 +87,42 @@ def test_float_noise_does_not_decide_ties() -> None:
     ("a_tramos", "a_time", "b_tramos", "b_time", "reason"),
     [
         ([(5, S), (95, L)], 999, [(10, S), (90, L)], 100, "Fewest Severe miles (5 vs 10 mi)."),
-        ([(20, H), (80, M)], 999, [(30, H), (70, L)], 100, "Same Severe miles; fewest High miles (20 vs 30 mi)."),
-        ([(20, H), (80, L)], 999, [(20, H), (80, M)], 100, "Same Severe and High miles; lowest average risk (0.40 vs 1.20)."),
+        (
+            [(20, H), (80, M)],
+            999,
+            [(30, H), (70, L)],
+            100,
+            "Same Severe miles; fewest High miles (20 vs 30 mi).",
+        ),
+        (
+            [(20, H), (80, L)],
+            999,
+            [(20, H), (80, M)],
+            100,
+            "Same Severe and High miles; lowest average risk (0.40 vs 1.20).",
+        ),
+        (
+            [(1, M), (999, L)],
+            999,
+            [(3, M), (997, L)],
+            100,
+            "Same Severe and High miles; lowest average risk (0.001 vs 0.003).",
+        ),
         ([(100, M)], 3600, [(100, M)], 5400, "Same weather risk; fastest (1h 00m vs 1h 30m)."),
         ([(100, L)], 100, [(1, N), (99, L)], 50, "The other routes have No Travel segments."),
         ([(100, L)], 999, [(0.4, S), (99.6, L)], 100, "Fewest Severe miles (0 vs 0.4 mi)."),
     ],
 )
 def test_recommendation_reason_names_the_deciding_criterion(
-    a_tramos, a_time, b_tramos, b_time, reason  # type: ignore[no-untyped-def]
+    a_tramos,
+    a_time,
+    b_tramos,
+    b_time,
+    reason,  # type: ignore[no-untyped-def]
 ) -> None:
-    ranked = rank_routes([summarize_route("b", b_tramos, b_time), summarize_route("a", a_tramos, a_time)])
+    ranked = rank_routes(
+        [summarize_route("b", b_tramos, b_time), summarize_route("a", a_tramos, a_time)]
+    )
     assert ranked[0].route_id == "a"
     assert recommendation_reason(ranked) == reason
 
