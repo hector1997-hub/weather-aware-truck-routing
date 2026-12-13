@@ -113,7 +113,7 @@ def _route_json(
         "summary": route.summary,
         "distance_miles": round(route.distance_m / METERS_PER_MILE, 1),
         "duration_s": round(route.duration_s),
-        "arrival_time": (request.departure + timedelta(seconds=route.duration_s)).isoformat(),
+        "arrival_time": (request.departure + timedelta(seconds=round(route.duration_s))).isoformat(),
         "max_risk_level": summary.max_level.label,
         "average_risk": round(summary.average_risk, 3),
         "miles_by_level": {

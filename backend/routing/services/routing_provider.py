@@ -273,6 +273,7 @@ class OsrmProvider(RoutingProvider):
                 "overview": "full",
                 "geometries": "geojson",
                 "annotations": "duration",
+                "steps": "true",  # OSRM only fills leg `summary` (road names) with steps
             },
         )
         data = _json_or_raise(response, "OSRM")
@@ -290,7 +291,8 @@ class OsrmProvider(RoutingProvider):
             vertex_times = [0.0]
             for d in durations:
                 vertex_times.append(vertex_times[-1] + d)
-        summary = ", ".join(leg["summary"] for leg in legs if leg.get("summary"))
+        names = [n.strip() for leg in legs for n in leg.get("summary", "").split(",") if n.strip()]
+        summary = ", ".join(dict.fromkeys(names))  # dedupe, keep order (detours have 2 legs)
         return ProviderRoute(
             coordinates=coords,
             distance_m=float(route["distance"]),

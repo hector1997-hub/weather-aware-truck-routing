@@ -88,7 +88,7 @@ def build_checkpoints(
                 lat=lat,
                 mile=mile,
                 segment_miles=mile - previous_mile,
-                eta=departure + timedelta(seconds=elapsed),
+                eta=departure + timedelta(seconds=round(elapsed)),
             )
         )
         previous_mile = mile

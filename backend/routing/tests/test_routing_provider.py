@@ -197,6 +197,7 @@ def test_osrm_parses_routes_and_per_vertex_durations() -> None:
     _, url, kwargs = session.calls[0]
     assert "/route/v1/driving/-96.797,32.7767;-104.9903,39.7392" in url
     assert kwargs["params"]["alternatives"] == "3"
+    assert kwargs["params"]["steps"] == "true"
     assert [r.distance_m for r in routes] == [80_000, 90_000]
     assert routes[0].vertex_times_s == [0, 1000, 3600]
     assert routes[0].summary == "I 35E"
@@ -230,3 +231,14 @@ def test_vertex_times_reject_per_segment_way_points() -> None:
 def test_vertex_times_reject_out_of_range_way_points() -> None:
     coords = [(0.0, 0.0), (0.0, 0.1)]
     assert vertex_times_from_steps(coords, [{"duration": 10, "way_points": [0, 5]}]) is None
+
+
+def test_osrm_summary_dedupes_road_names_across_legs() -> None:
+    route = osrm_route(1000)
+    route["legs"] = [
+        {"summary": "I 35E, US 287", "annotation": {"duration": [1000]}},
+        {"summary": "US 287, I 25", "annotation": {"duration": [2600]}},
+    ]
+    session = FakeSession(lambda *a: FakeResponse({"code": "Ok", "routes": [route]}))
+    (parsed,) = OsrmProvider("ua", session=session).routes(DALLAS, DENVER)
+    assert parsed.summary == "I 35E, US 287, I 25"
