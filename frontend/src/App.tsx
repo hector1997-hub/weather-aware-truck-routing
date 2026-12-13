@@ -138,7 +138,7 @@ export default function App() {
       </Box>
       <Box
         component="main"
-        sx={{ position: "relative", flex: 1, minHeight: { xs: "55vh", md: 0 }, order: { xs: 1, md: 2 } }}
+        sx={{ position: "relative", flex: 1, height: { xs: "55vh", md: "auto" }, order: { xs: 1, md: 2 } }}
       >
         {mutation.isPending && <LinearProgress sx={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 2 }} />}
         <RouteMap plan={mutation.isPending ? null : plan} activeRouteId={activeRouteId} onSelectRoute={toggleSelected} />

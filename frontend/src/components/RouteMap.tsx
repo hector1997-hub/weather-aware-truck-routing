@@ -155,7 +155,7 @@ export function RouteMap({ plan, activeRouteId, onSelectRoute }: Props) {
   };
 
   return (
-    <Box sx={{ position: "relative", width: "100%", height: "100%" }}>
+    <Box sx={{ position: "absolute", inset: 0 }}>
       <Map
         ref={mapRef}
         initialViewState={INITIAL_VIEW}
