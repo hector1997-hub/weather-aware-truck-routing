@@ -14,6 +14,7 @@
 """
 
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -26,6 +27,8 @@ FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 HOURLY_VARIABLES = ("wind_speed_10m", "rain", "showers", "snowfall")
 FORECAST_DAYS = 7  # covers a departure up to 48 h out plus multi-day trips
 LOCATIONS_PER_REQUEST = 50  # keeps the URL comfortably short
+SERIES_LOCATIONS_PER_REQUEST = 100  # heatmap batches: ~1.5 s and ~200 KB each for 49 hours
+MAX_PARALLEL_REQUESTS = 4
 
 _TO_INCHES = {"inch": 1.0, "mm": 1 / 25.4, "cm": 1 / 2.54}
 _TO_MPH = {"mp/h": 1.0, "mph": 1.0, "km/h": 0.621371, "m/s": 2.236936, "kn": 1.150779}
@@ -97,25 +100,58 @@ class WeatherClient:
             samples.append(found[key])
         return samples
 
+    def hourly_series(
+        self, locations: Sequence[tuple[float, float]], start: datetime, hours: int
+    ) -> list[list[WeatherSample]]:
+        """`hours` consecutive hourly samples from `start` (UTC hour) for each (lat, lon).
+
+        Returns [location][hour]. Batches run in parallel, so 300 locations take ~one round trip.
+        """
+        start = start.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        end = start + timedelta(hours=hours - 1)
+        window = {
+            "timezone": "GMT",  # start_hour/end_hour are read in this timezone
+            "start_hour": start.strftime("%Y-%m-%dT%H:%M"),
+            "end_hour": end.strftime("%Y-%m-%dT%H:%M"),
+        }
+        chunks = [
+            locations[i : i + SERIES_LOCATIONS_PER_REQUEST]
+            for i in range(0, len(locations), SERIES_LOCATIONS_PER_REQUEST)
+        ]
+        with ThreadPoolExecutor(max_workers=MAX_PARALLEL_REQUESTS) as pool:
+            responses = list(pool.map(lambda chunk: self._request(chunk, window), chunks))
+
+        expected = [start + timedelta(hours=h) for h in range(hours)]
+        series = []
+        for forecast in (f for batch in responses for f in batch):
+            samples = {s.forecast_time: s for s in self._parse_samples(forecast)}
+            if any(t not in samples for t in expected):
+                raise WeatherError("Open-Meteo returned an incomplete hourly forecast.")
+            series.append([samples[t] for t in expected])
+        return series
+
     def _fetch_and_cache(self, locations: Sequence[tuple[float, float]]) -> dict[str, WeatherSample]:
         entries: dict[str, WeatherSample] = {}
+        window = {"timezone": "auto", "forecast_days": FORECAST_DAYS}
         for start in range(0, len(locations), LOCATIONS_PER_REQUEST):
             chunk = locations[start : start + LOCATIONS_PER_REQUEST]
-            for location, forecast in zip(chunk, self._request(chunk)):
-                entries.update(self._parse_forecast(location, forecast))
+            for location, forecast in zip(chunk, self._request(chunk, window)):
+                for sample in self._parse_samples(forecast):
+                    entries[_cache_key(location, sample.forecast_time)] = sample
         self.cache.set_many(entries, timeout=self.cache_seconds)
         return entries
 
-    def _request(self, locations: Sequence[tuple[float, float]]) -> list[dict[str, Any]]:
+    def _request(
+        self, locations: Sequence[tuple[float, float]], window: dict[str, Any]
+    ) -> list[dict[str, Any]]:
         params = {
             "latitude": ",".join(f"{lat:.2f}" for lat, _ in locations),
             "longitude": ",".join(f"{lon:.2f}" for _, lon in locations),
             "hourly": ",".join(HOURLY_VARIABLES),
             "wind_speed_unit": "mph",
             "precipitation_unit": "inch",
-            "timezone": "auto",
             "timeformat": "unixtime",
-            "forecast_days": FORECAST_DAYS,
+            **window,
         }
         try:
             response = self.session.request(
@@ -132,24 +168,23 @@ class WeatherClient:
         return forecasts
 
     @staticmethod
-    def _parse_forecast(
-        location: tuple[float, float], forecast: dict[str, Any]
-    ) -> dict[str, WeatherSample]:
+    def _parse_samples(forecast: dict[str, Any]) -> list[WeatherSample]:
         hourly, units = forecast["hourly"], forecast["hourly_units"]
         timezone = forecast.get("timezone") or "UTC"
-        entries = {}
+        samples = []
         for i, timestamp in enumerate(hourly["time"]):
-            hour = datetime.fromtimestamp(timestamp, tz=UTC)
             rain = _convert(hourly["rain"][i], units["rain"], _TO_INCHES, "rain")
             showers = _convert(hourly["showers"][i], units["showers"], _TO_INCHES, "showers")
-            entries[_cache_key(location, hour)] = WeatherSample(
-                wind_mph=_convert(hourly["wind_speed_10m"][i], units["wind_speed_10m"], _TO_MPH, "wind"),
-                rain_in_per_hr=rain + showers,
-                snow_in_per_hr=_convert(hourly["snowfall"][i], units["snowfall"], _TO_INCHES, "snowfall"),
-                forecast_time=hour,
-                timezone=timezone,
+            samples.append(
+                WeatherSample(
+                    wind_mph=_convert(hourly["wind_speed_10m"][i], units["wind_speed_10m"], _TO_MPH, "wind"),
+                    rain_in_per_hr=rain + showers,
+                    snow_in_per_hr=_convert(hourly["snowfall"][i], units["snowfall"], _TO_INCHES, "snowfall"),
+                    forecast_time=datetime.fromtimestamp(timestamp, tz=UTC),
+                    timezone=timezone,
+                )
             )
-        return entries
+        return samples
 
 
 def get_weather_client() -> WeatherClient:

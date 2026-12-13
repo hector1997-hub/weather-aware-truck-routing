@@ -50,3 +50,7 @@ class PlanRequestSerializer(serializers.Serializer):
         if attrs["origin"].casefold() == attrs["destination"].casefold():
             raise serializers.ValidationError("Origin and destination must be different.")
         return attrs
+
+
+class HeatmapRequestSerializer(serializers.Serializer):
+    plan_id = serializers.RegexField(r"^[0-9a-f]{32}$", error_messages={"invalid": "Invalid plan id."})

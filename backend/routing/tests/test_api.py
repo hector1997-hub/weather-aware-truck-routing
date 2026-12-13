@@ -85,6 +85,7 @@ def test_plan_ranks_routes_and_returns_checkpoints(api: APIClient) -> None:
 
     # 47 mph + 35,000 lb -> No Travel on route-1, so it goes last.
     # route-2 and route-3 are both all-Low; route-3 is faster (2.5 h < 3 h).
+    assert len(data["plan_id"]) == 32  # used by POST /api/heatmap/
     assert data["recommended_route_id"] == "route-3"
     assert data["recommendation_reason"] == "Same weather risk; fastest (2h 30m vs 3h 00m)."
     assert [r["id"] for r in data["routes"]] == ["route-3", "route-2", "route-1"]

@@ -5,7 +5,9 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from routing.checkpoints import Checkpoint, build_checkpoints
+from routing.corridor import corridor_grid
 from routing.geo import METERS_PER_MILE
+from routing.heatmap import Corridor, save_corridor
 from routing.recommend import (
     RouteSummary,
     rank_routes,
@@ -67,7 +69,12 @@ def plan_trip(
     best = recommended_route_id(ranked)
     routes_by_id = dict(zip(route_ids, routes))
 
+    # The heatmap is fetched separately (POST /api/heatmap/) so this response stays fast.
+    grid, spacing_km = corridor_grid([r.coordinates for r in routes])
+    plan_id = save_corridor(Corridor(points=grid, spacing_km=spacing_km, load_lb=request.load_lb))
+
     return {
+        "plan_id": plan_id,
         "origin": _location_json(origin),
         "destination": _location_json(destination),
         "departure_time": request.departure.isoformat(),

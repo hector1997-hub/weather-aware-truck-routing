@@ -120,3 +120,30 @@ def test_url_query_is_well_formed() -> None:
     assert parse_qs(f"hourly={params['hourly']}")["hourly"] == [
         "wind_speed_10m,rain,showers,snowfall"
     ]
+
+
+def test_hourly_series_batches_in_parallel_and_orders_by_hour() -> None:
+    def handler(method, url, kwargs):  # type: ignore[no-untyped-def]
+        params = kwargs["params"]
+        n = len(params["latitude"].split(","))
+        return FakeResponse([forecast(hours=6) for _ in range(n)] if n > 1 else forecast(hours=6))
+
+    session = FakeSession(handler)
+    locations = [(30 + i * 0.01, -100.0) for i in range(150)]
+    series = WeatherClient(session=session).hourly_series(locations, T0 + timedelta(minutes=20), 4)
+
+    assert len(session.calls) == 2  # 100 + 50 locations
+    params = session.calls[0][2]["params"]
+    assert params["timezone"] == "GMT"
+    assert params["start_hour"] == "2026-12-14T08:00"
+    assert params["end_hour"] == "2026-12-14T11:00"
+    assert "forecast_days" not in params
+    assert len(series) == 150 and all(len(s) == 4 for s in series)
+    assert [s.forecast_time for s in series[0]] == [T0 + timedelta(hours=h) for h in range(4)]
+    assert series[0][2].wind_mph == pytest.approx(12)
+
+
+def test_hourly_series_rejects_missing_hours() -> None:
+    session = FakeSession(lambda *a: FakeResponse(forecast(hours=2)))
+    with pytest.raises(WeatherError, match="incomplete"):
+        WeatherClient(session=session).hourly_series([(30.0, -100.0)], T0, 5)
