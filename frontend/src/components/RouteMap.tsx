@@ -21,6 +21,7 @@ import { routesBounds } from "../lib/geo";
 import { checkpointsGeoJSON, routesGeoJSON } from "../lib/mapData";
 import { describeCauses, RISK_COLORS } from "../lib/risk";
 import { RiskLegend } from "./RiskLegend";
+import { WeatherHeatmap } from "./WeatherHeatmap";
 
 const MAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
 const INITIAL_VIEW = { longitude: -98.5, latitude: 39.5, zoom: 3.4 };
@@ -124,7 +125,12 @@ export function RouteMap({ plan, activeRouteId, onSelectRoute }: Props) {
   useEffect(() => {
     setPopup(null);
     const bounds = routesBounds(routes);
-    if (loaded && bounds) mapRef.current?.fitBounds(bounds, { padding: 60, duration: 900 });
+    const map = mapRef.current;
+    if (!loaded || !bounds || !map) return;
+    // Leave room for the weather panel (top-left) when the map is wide enough to have it beside the routes.
+    const wide = map.getContainer().clientWidth >= 900;
+    const padding = wide ? { top: 60, bottom: 70, left: 420, right: 70 } : { top: 250, bottom: 30, left: 30, right: 30 };
+    map.fitBounds(bounds, { padding, duration: 900 });
   }, [routes, loaded]);
 
   // One DOM marker for the label is fine; checkpoints stay in a GeoJSON layer for performance.
@@ -169,6 +175,14 @@ export function RouteMap({ plan, activeRouteId, onSelectRoute }: Props) {
         <Source id="checkpoints" type="geojson" data={checkpointData}>
           <Layer {...checkpointCircles} />
         </Source>
+        {plan && (
+          <WeatherHeatmap
+            key={plan.plan_id}
+            planId={plan.plan_id}
+            departureIso={plan.departure_time}
+            truckRoute={routes.find((r) => r.id === focusId) ?? null}
+          />
+        )}
         {labelAt && (
           <Marker longitude={labelAt[0]} latitude={labelAt[1]} anchor="bottom" offset={[0, -8]}>
             <Box

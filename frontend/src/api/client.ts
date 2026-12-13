@@ -1,4 +1,4 @@
-import type { PlanRequest, PlanResponse } from "./types";
+import type { HeatmapResponse, PlanRequest, PlanResponse } from "./types";
 
 export const API_URL = (import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
 
@@ -37,6 +37,7 @@ export function toApiError(status: number, body: ErrorBody): ApiError {
     const general = firstMessage(body?.non_field_errors);
     return new ApiError(general ?? "Please check the highlighted fields.", fieldErrors);
   }
+  if (status === 404 && detail) return new ApiError(detail);
   if (status === 502) {
     return new ApiError(
       "The routing or weather service is not responding right now. Please try again in a minute.",
@@ -47,18 +48,26 @@ export function toApiError(status: number, body: ErrorBody): ApiError {
   return new ApiError(`Something went wrong on the server (HTTP ${status}). Please try again.`, {}, detail);
 }
 
-export async function planTrip(request: PlanRequest): Promise<PlanResponse> {
+async function postJson<T>(path: string, payload: unknown): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}/api/plan/`, {
+    response = await fetch(`${API_URL}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(request),
+      body: JSON.stringify(payload),
     });
   } catch {
     throw new ApiError(`Can't reach the planning server at ${API_URL}. Is the backend running?`);
   }
   const body = await response.json().catch(() => undefined);
   if (!response.ok) throw toApiError(response.status, body);
-  return body as PlanResponse;
+  return body as T;
+}
+
+export function planTrip(request: PlanRequest): Promise<PlanResponse> {
+  return postJson<PlanResponse>("/api/plan/", request);
+}
+
+export function fetchHeatmap(planId: string): Promise<HeatmapResponse> {
+  return postJson<HeatmapResponse>("/api/heatmap/", { plan_id: planId });
 }

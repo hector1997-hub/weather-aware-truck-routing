@@ -54,6 +54,7 @@ export interface RouteOption {
 }
 
 export interface PlanResponse {
+  plan_id: string; // pass to POST /api/heatmap/
   origin: PlaceResult;
   destination: PlaceResult;
   departure_time: string;
@@ -63,4 +64,19 @@ export interface PlanResponse {
   recommended_route_id: string | null;
   recommendation_reason: string | null;
   routes: RouteOption[];
+}
+
+/** POST /api/heatmap/: values are indexed [hour][point]; hour 0 = start_time. */
+export interface HeatmapResponse {
+  plan_id: string;
+  start_time: string;
+  hours: number;
+  spacing_km: number;
+  radius_km: number;
+  load_weight_lb: number;
+  points: [number, number][]; // [lat, lon]
+  wind: number[][]; // mph
+  rain: number[][]; // in/h
+  snow: number[][]; // in/h
+  risk: number[][]; // 0 Low ... 4 No Travel
 }
