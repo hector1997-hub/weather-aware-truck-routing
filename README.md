@@ -132,9 +132,12 @@ Ranking: (1) fewer Severe miles, (2) fewer High miles, (3) lower average risk, (
   over the preceding hour, so it is used directly as an in/h rate.
 - **Rain** = Open-Meteo `rain` + `showers` (it reports convective showers separately from `rain`;
   `precipitation` would also include snow water equivalent).
-- **Snowfall units:** Open-Meteo's native snowfall unit is centimetres. Instead of relying on
-  whether `precipitation_unit=inch` converts snowfall too, the client reads `hourly_units` from
-  each response and converts cm/mm → inches (same for rain and wind). Unknown units fail loudly.
+- **Snowfall units:** Open-Meteo documents snowfall in centimetres ("cm (inch)"), but the docs
+  don't say whether `precipitation_unit=inch` applies to it. Checked against the live API
+  (2026-12-13): with `precipitation_unit=inch`, `hourly_units.snowfall` is `"inch"` (and `"cm"`
+  without it). The client still reads `hourly_units` from every response and converts cm/mm →
+  inches (same for rain and wind), so a future change can't silently skew the snow risk.
+  Unknown units fail loudly.
 - **Departure window:** up to 48 h ahead as requested. The client fetches 7 forecast days, so long
   trips whose later checkpoints are beyond 48 h still get a forecast.
 - **Weather cache:** Django local-memory cache, key = coordinates rounded to 2 decimals (~1 km) +
@@ -144,10 +147,17 @@ Ranking: (1) fewer Severe miles, (2) fewer High miles, (3) lower average risk, (
 
 ### Three route options
 
-- ORS only computes `alternative_routes` for short trips (around 100 km on the public API; check
-  the current limits at openrouteservice.org/restrictions). The backend asks for alternatives
-  only when the straight-line distance is under 100 km, and retries without them if ORS rejects the
-  request.
+- The hosted ORS API limits "Distance (alternative & round trip)" to **100 km** and
+  "Alternative route count" to **3**
+  ([hosted API restrictions](https://giscience.github.io/openrouteservice/hosted-api-restrictions)).
+  The docs don't say whether that is road or straight-line distance, nor what happens past it.
+  The backend therefore asks for alternatives only when the straight-line distance is under
+  100 km, and retries without them if ORS rejects the request. In practice almost every truck
+  trip (Dallas → Denver is ~800 mi) gets **one** route from ORS, and the other two come from
+  detours.
+- ETAs use ORS per-step durations. The docs don't define what step `way_points` index, so the
+  backend checks that they are contiguous indices into the route geometry; if not, it falls back
+  to distance-proportional ETAs instead of guessing.
 - **If the provider returns fewer than 3 distinct routes**, extra alternatives are forced by routing
   through a waypoint pushed sideways from the origin-destination midpoint by 15% of the
   straight-line distance (left, then right, then 30% left/right). Routes within 1% in distance

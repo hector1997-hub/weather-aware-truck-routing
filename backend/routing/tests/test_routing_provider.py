@@ -215,3 +215,18 @@ def test_nominatim_sends_user_agent() -> None:
     loc = OsrmProvider("my-agent/1.0", session=session).geocode("Dallas")
     assert session.calls[0][2]["headers"]["User-Agent"] == "my-agent/1.0"
     assert (loc.lat, loc.lon) == (32.77, -96.79)
+
+
+def test_vertex_times_reject_per_segment_way_points() -> None:
+    # If step indices restarted at 0 for a second segment, we must not trust them.
+    coords = [(0.0, 0.0), (0.0, 0.1), (0.0, 0.2), (0.0, 0.3)]
+    steps = [
+        {"duration": 100, "way_points": [0, 1]},
+        {"duration": 100, "way_points": [0, 2]},
+    ]
+    assert vertex_times_from_steps(coords, steps) is None
+
+
+def test_vertex_times_reject_out_of_range_way_points() -> None:
+    coords = [(0.0, 0.0), (0.0, 0.1)]
+    assert vertex_times_from_steps(coords, [{"duration": 10, "way_points": [0, 5]}]) is None

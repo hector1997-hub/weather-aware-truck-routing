@@ -2,8 +2,11 @@
 
 Providers:
 - OrsProvider: OpenRouteService, profile driving-hgv, ORS geocoding. Needs ORS_API_KEY.
-  ORS only computes `alternative_routes` for short trips (100 km on the public API), so for
-  longer trips we ask for a single route and build the rest with detours (see below).
+  The hosted ORS API caps "Distance (alternative & round trip)" at 100 km and "Alternative route
+  count" at 3 (https://giscience.github.io/openrouteservice/hosted-api-restrictions). The docs
+  don't say whether that is road or straight-line distance, so we only ask for alternatives
+  under 100 km straight-line and retry without them if ORS rejects the request. Longer trips get
+  a single route and the rest are built with detours (see below).
 - OsrmProvider: public OSRM demo server (car profile; no truck restrictions) with
   alternatives=3, and Nominatim for geocoding. No key needed.
 
@@ -23,7 +26,7 @@ from django.conf import settings
 from routing.geo import METERS_PER_MILE, LonLat, cumulative_miles, haversine_mi, offset_midpoint
 
 ROUTE_OPTIONS = 3
-ORS_ALTERNATIVES_MAX_MILES = 100_000 / METERS_PER_MILE  # ORS public-API limit for alternatives
+ORS_ALTERNATIVES_MAX_MILES = 100_000 / METERS_PER_MILE  # hosted ORS limit for alternatives
 DETOUR_OFFSETS = (0.15, -0.15, 0.30, -0.30)  # fraction of the straight-line distance
 SIMILARITY_TOLERANCE = 0.01  # routes within 1% in distance AND duration count as duplicates
 
@@ -94,6 +97,8 @@ def vertex_times_from_steps(coords: Sequence[LonLat], steps: Sequence[dict]) -> 
 
     `steps` are ORS-style dicts with `duration` and `way_points` ([first, last] vertex index).
     """
+    if not _way_points_are_global(steps, len(coords)):
+        return None  # can't map steps onto the geometry; caller falls back to distance-based ETA
     increments = [0.0] * len(coords)
     cum = cumulative_miles(coords)
     for step in steps:
@@ -109,6 +114,21 @@ def vertex_times_from_steps(coords: Sequence[LonLat], steps: Sequence[dict]) -> 
         total += inc
         times.append(total)
     return times
+
+
+def _way_points_are_global(steps: Sequence[dict], n_coords: int) -> bool:
+    """Step way_points must be ordered, in range and contiguous across the whole geometry.
+
+    ORS documents route-level way_points as geometry indices but not the step-level ones, so we
+    check instead of assuming (per-segment indices would restart at 0 and fail this check).
+    """
+    previous_last = 0
+    for step in steps:
+        first, last = step["way_points"]
+        if first != previous_last or last < first or last >= n_coords:
+            return False
+        previous_last = last
+    return True
 
 
 def _top_road_names(steps: Sequence[dict], limit: int = 2) -> str:

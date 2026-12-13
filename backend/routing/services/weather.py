@@ -4,8 +4,9 @@
 - Cache key = coordinates rounded to 2 decimals (~1 km) + the forecast hour (UTC).
   A fetch stores every hour returned for a location, so later ETAs are cache hits.
 - Liquid rain = `rain` + `showers` (Open-Meteo reports convective showers separately).
-- Units are read from `hourly_units` and converted to mph and in/h, so we never depend on
-  whether `precipitation_unit=inch` also converts snowfall (whose base unit is cm).
+- Snowfall's native unit is cm. Checked against the live API (2026-12-13): with
+  `precipitation_unit=inch` it comes back as "inch". We still read `hourly_units` and convert
+  (cm/mm -> in), so a change on Open-Meteo's side can't silently skew the snow risk.
 - Each checkpoint uses the forecast hour nearest to its ETA. Precipitation values are the
   sum over the preceding hour, i.e. an hourly rate.
 """
