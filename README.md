@@ -5,6 +5,10 @@ Given an origin, destination, departure time and load, it builds 3 route options
 forecast every 10/25/50 miles **at the truck's estimated arrival time at each checkpoint**,
 classifies the risk, and recommends a route.
 
+> **License:** all rights reserved. This code was written for a hiring assessment and may only be
+> viewed and run to evaluate the author's application. Any other use (including production,
+> internal tools or derivative work) requires the author's written permission. See [LICENSE](LICENSE).
+
 - `backend/`: Django 5 + Django REST Framework (Python 3.12)
 - `frontend/`: React 19 + Vite + TypeScript, MapLibre GL (via react-map-gl), Material UI,
   TanStack Query. Base map: OpenFreeMap (free, no key).
