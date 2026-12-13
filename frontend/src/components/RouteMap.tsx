@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Map, {
   Layer,
+  Marker,
   NavigationControl,
   Popup,
   ScaleControl,
@@ -15,6 +16,7 @@ import Typography from "@mui/material/Typography";
 
 import type { Checkpoint, PlanResponse } from "../api/types";
 import { formatLocalDateTime, formatMiles } from "../lib/format";
+import { maplibregl } from "../lib/maplibreWorker";
 import { routesBounds } from "../lib/geo";
 import { checkpointsGeoJSON, routesGeoJSON } from "../lib/mapData";
 import { describeCauses, RISK_COLORS } from "../lib/risk";
@@ -45,21 +47,6 @@ const routeLine: LayerProps = {
     "line-width": ["case", ["get", "active"], 8, ["get", "recommended"], 6.5, 4],
     "line-opacity": ["case", ["get", "dimmed"], 0.35, 1],
   },
-};
-
-const recommendedLabel: LayerProps = {
-  id: "route-recommended-label",
-  type: "symbol",
-  filter: ["==", ["get", "recommended"], true],
-  layout: {
-    "symbol-placement": "line",
-    "symbol-spacing": 350,
-    "text-field": "Recommended",
-    "text-font": ["Noto Sans Bold"],
-    "text-size": 12,
-    "text-offset": [0, -1.1],
-  },
-  paint: { "text-color": "#14532d", "text-halo-color": "#ffffff", "text-halo-width": 2 },
 };
 
 const checkpointCircles: LayerProps = {
@@ -140,6 +127,10 @@ export function RouteMap({ plan, activeRouteId, onSelectRoute }: Props) {
     if (loaded && bounds) mapRef.current?.fitBounds(bounds, { padding: 60, duration: 900 });
   }, [routes, loaded]);
 
+  // One DOM marker for the label is fine; checkpoints stay in a GeoJSON layer for performance.
+  const recommended = routes.find((r) => r.recommended);
+  const labelAt = recommended?.geometry.coordinates[Math.floor(recommended.geometry.coordinates.length / 2)];
+
   const popupRoute = popup ? routes.find((r) => r.id === popup.routeId) : undefined;
   const popupCheckpoint = popupRoute?.checkpoints[popup!.index];
 
@@ -158,6 +149,7 @@ export function RouteMap({ plan, activeRouteId, onSelectRoute }: Props) {
     <Box sx={{ position: "absolute", inset: 0 }}>
       <Map
         ref={mapRef}
+        mapLib={maplibregl}
         initialViewState={INITIAL_VIEW}
         mapStyle={MAP_STYLE}
         style={{ width: "100%", height: "100%" }}
@@ -173,11 +165,29 @@ export function RouteMap({ plan, activeRouteId, onSelectRoute }: Props) {
         <Source id="routes" type="geojson" data={routeData}>
           <Layer {...routeCasing} />
           <Layer {...routeLine} />
-          <Layer {...recommendedLabel} />
         </Source>
         <Source id="checkpoints" type="geojson" data={checkpointData}>
           <Layer {...checkpointCircles} />
         </Source>
+        {labelAt && (
+          <Marker longitude={labelAt[0]} latitude={labelAt[1]} anchor="bottom" offset={[0, -8]}>
+            <Box
+              sx={{
+                px: 1,
+                py: 0.25,
+                borderRadius: 1,
+                bgcolor: "success.main",
+                color: "#fff",
+                fontSize: 12,
+                fontWeight: 700,
+                boxShadow: 2,
+                pointerEvents: "none",
+              }}
+            >
+              Recommended
+            </Box>
+          </Marker>
+        )}
         {popupCheckpoint && popupRoute && (
           <Popup
             longitude={popupCheckpoint.lon}
