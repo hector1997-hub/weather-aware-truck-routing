@@ -13,7 +13,8 @@ The full brief is in `promt.md` (untracked; the user's file, don't commit or edi
   - `routing/services/routing_provider.py`: `RoutingProvider` (ORS hgv / OSRM+Nominatim) and
     detour alternatives when fewer than 3 routes come back.
   - `routing/services/weather.py`: Open-Meteo multi-location client with per-hour cache.
-  - `routing/planner.py`: orchestration. `routing/views.py`: `POST /api/plan/`, `POST /api/heatmap/`.
+  - `routing/planner.py`: orchestration. `routing/views.py`: `GET /api/health/`, `POST /api/plan/`,
+    `POST /api/heatmap/`.
   - `routing/corridor.py`: grid of points within 40 km of the routes (≤ 300).
   - `routing/heatmap.py`: corridor stored per `plan_id` (cache) + 0-48 h series and risk arrays.
 - `frontend/`: React 19 + Vite + TS, react-map-gl/maplibre, MUI, TanStack Query.
@@ -22,12 +23,19 @@ The full brief is in `promt.md` (untracked; the user's file, don't commit or edi
   - `src/components/`: `PlanForm`, `RouteCard` + `RiskBar`, `RouteMap` (GeoJSON layers, no DOM
     markers per point), `RiskLegend`, `WeatherHeatmap` (heatmap layer + slider panel; slider only
     swaps the `heatmap-weight` property key). `App.tsx` holds selection/hover state.
+  - `src/hooks/useServerStatus.ts`: pings `/api/health/` on load; shows "Waking up the server…"
+    when it is slow (Render free plan sleeps).
   - `src/lib/maplibreWorker.ts`: sets maplibre's worker URL (dev serves it as an untouched blob).
 
 ## Commands
-- Backend (from `backend/`): tests `.venv/Scripts/python -m pytest`, server
+- Backend (from `backend/`): install `pip install -r requirements-dev.txt` (runtime deps alone are
+  in `requirements.txt`, which Render installs). Tests `.venv/Scripts/python -m pytest`, lint
+  `.venv/Scripts/ruff check .` and `.venv/Scripts/ruff format --check .`, server
   `.venv/Scripts/python manage.py runserver`.
-- Frontend (from `frontend/`): `npm run dev`, `npm test`, `npm run typecheck`, `npm run build`.
+- Frontend (from `frontend/`): `npm run dev`, `npm test`, `npm run lint`, `npm run typecheck`,
+  `npm run build`. TypeScript is pinned to 5.9 because typescript-eslint doesn't support 7 yet.
+- Deploy: backend on Render via `render.yaml` (1 gunicorn worker: plans live in LocMemCache),
+  frontend on Vercel (Root Directory `frontend`, `VITE_API_URL`). See README "Deployment".
 - The user makes git commits themselves: propose `git add`/`git commit` commands, don't run them.
 
 ## Conventions

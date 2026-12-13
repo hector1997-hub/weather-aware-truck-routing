@@ -1,80 +1,319 @@
 # Weather-Aware Truck Routing
 
-Helps a truck driver pick the safest route given the weather, cargo weight and travel time.
-Given an origin, destination, departure time and load, it builds 3 route options, samples the
-forecast every 10/25/50 miles **at the truck's estimated arrival time at each checkpoint**,
-classifies the risk, and recommends a route.
+A web app that helps a truck driver or dispatcher choose the safest route for a trip. You enter an
+origin, a destination, a departure time and the cargo weight. The app finds 3 route options, checks
+the weather forecast **at the time the truck will actually reach each point of the route**, rates
+the risk with a fixed rule table and recommends one route.
 
-> **License:** all rights reserved. This code was written for a hiring assessment and may only be
-> viewed and run to evaluate the author's application. Any other use (including production,
-> internal tools or derivative work) requires the author's written permission. See [LICENSE](LICENSE).
+- **Live app:** TODO: add the Vercel URL here
+- **Video walkthrough:** TODO: add the Loom URL here
+- **API:** TODO: add the Render URL here (try `GET /api/health/`)
 
-- `backend/`: Django 5 + Django REST Framework (Python 3.12)
-- `frontend/`: React 19 + Vite + TypeScript, MapLibre GL (via react-map-gl), Material UI,
-  TanStack Query. Base map: OpenFreeMap (free, no key).
+> The backend runs on Render's free plan, which sleeps after about 15 idle minutes. The first
+> request after that can take up to a minute. The app shows a "Waking up the server…" message
+> while this happens.
 
-## Running the backend
+> **License:** all rights reserved. This code was written for a hiring assessment. You may only
+> view and run it to evaluate the author's application. Any other use (production, internal tools
+> or derivative work) requires the author's written permission. See [LICENSE](LICENSE).
+
+## Screenshots
+
+| Routes, checkpoints and the corridor heatmap | Wind forecast 18 h ahead |
+|---|---|
+| ![Dallas to Denver: 3 routes, the recommended one highlighted](docs/screenshots/overview.png) | ![Heatmap showing wind 18 hours ahead](docs/screenshots/heatmap-wind-18h.png) |
+
+| Phone layout | Waking up the free server |
+|---|---|
+| <img src="docs/screenshots/mobile.png" alt="Phone layout" width="300"> | ![Waking up the server notice](docs/screenshots/waking-up.png) |
+
+## What it does
+
+1. **Plan a trip.** Type an origin and a destination (a city, an address or `lat,lon`), a departure
+   time (now up to 48 h ahead), the cargo weight in pounds and how often to check the weather
+   (every 10, 25 or 50 miles).
+2. **Three route options.** The routes are drawn on the map in different colors. The recommended
+   route is thicker and carries a "Recommended" label.
+3. **Weather checkpoints.** Each route gets a checkpoint every N miles plus one at the destination.
+   For each checkpoint the app estimates when the truck arrives there and looks up the forecast
+   for that hour: wind, rain and snow. Each checkpoint is colored by risk (Low, Moderate, High,
+   Severe, No Travel). Click one to see its mile, local arrival time, weather and the reason for
+   its risk level.
+4. **Route cards.** For each route: rank, status (Recommended / Alternative / Not recommended),
+   distance, driving time, local arrival time, a bar with miles at each risk level, average risk
+   and, for the top route, why it won.
+5. **Weather heatmap.** A panel on the map shows the forecast for the whole area around the routes,
+   from now to +48 h. You can drag a time slider or press play, and pick risk, wind, rain or snow.
+   A band on the slider shows when the truck is on the road, and a 🚚 marker shows where the truck
+   should be at the selected hour.
+6. **Clear errors.** The app shows friendly messages for invalid input, unknown places, no routes
+   found, every route crossing No Travel conditions, a weather or routing service being down, and
+   a backend that is asleep or unreachable.
+
+## Tech stack
+
+| Part | Tools |
+|---|---|
+| Backend | Python 3.12, Django 5, Django REST Framework, `requests`, gunicorn |
+| Frontend | React 19, TypeScript, Vite, Material UI, TanStack Query, MapLibre GL (through `react-map-gl`) |
+| Tests and lint | pytest + pytest-django, ruff, Vitest, ESLint (typescript-eslint, react-hooks) |
+| Hosting | Render (API), Vercel (frontend) |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Browser
+        UI["React app<br/>form, route cards, map"]
+    end
+    subgraph Render["Render (Django REST API)"]
+        Plan["POST /api/plan/"]
+        Heat["POST /api/heatmap/"]
+        Cache[("In-memory cache<br/>forecasts + plan corridors")]
+    end
+    UI -- "trip details" --> Plan
+    UI -- "plan_id" --> Heat
+    UI -- "map tiles" --> OFM["OpenFreeMap"]
+    Plan -- "geocode + routes" --> Routing["OpenRouteService (truck profile)<br/>or OSRM + Nominatim"]
+    Plan -- "forecast per checkpoint" --> OM["Open-Meteo"]
+    Heat -- "0-48 h forecast for the corridor" --> OM
+    Plan <--> Cache
+    Heat <--> Cache
+```
+
+Backend modules (`backend/routing/`):
+
+| Module | Job |
+|---|---|
+| `risk.py` | The rule table: wind/rain/snow thresholds, load rules, risk of one checkpoint. Pure functions. |
+| `checkpoints.py` | Places checkpoints every N miles and estimates the arrival time at each one. |
+| `recommend.py` | Per-route summary (miles per level, average risk) and ranking. |
+| `services/routing_provider.py` | Geocoding and routes from ORS or OSRM, plus detour routes when fewer than 3 come back. |
+| `services/weather.py` | Open-Meteo client: batched multi-location requests, unit checks, cache. |
+| `planner.py` | Glues the steps together for `/api/plan/`. |
+| `corridor.py`, `heatmap.py` | Grid of points around the routes, and the 0-48 h forecast for it. |
+| `views.py`, `serializers.py` | HTTP endpoints, input validation and error mapping. |
+
+Frontend (`frontend/src/`): `api/` (types that mirror the backend JSON, fetch helpers, error
+messages), `lib/` (pure, unit-tested helpers: validation, formatting, GeoJSON builders, heatmap
+weights), `components/` (form, route cards, map, heatmap panel), `hooks/` (server wake-up check).
+
+### Data flow
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as Django API
+    participant R as Routing provider
+    participant W as Open-Meteo
+    B->>A: GET /api/health/ (on page load, wakes the server)
+    B->>A: POST /api/plan/ {origin, destination, departure, load, interval}
+    A->>R: geocode origin and destination
+    A->>R: route(s), with detours until there are 3
+    A->>A: checkpoints every N miles + ETA at each one
+    A->>W: one batched request for all checkpoints (cached per location and hour)
+    A->>A: risk per checkpoint, route summaries, ranking
+    A->>A: build a corridor grid, store it under plan_id
+    A-->>B: routes, checkpoints, recommendation, plan_id
+    B->>A: POST /api/heatmap/ {plan_id}
+    A->>W: hours 0-48 for up to 300 corridor points (parallel batches)
+    A-->>B: wind / rain / snow / risk per hour and point (gzip)
+```
+
+The routes show up first. The heatmap loads right after in the background, so a slow heatmap
+never delays the main answer.
+
+## Run it locally
+
+You need Python 3.12 and Node 20 or newer.
+
+### Backend
 
 ```bash
 cd backend
 python -m venv .venv
-# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env        # then set ORS_API_KEY (optional, see below)
-python manage.py runserver  # http://127.0.0.1:8000
+# Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
+pip install -r requirements-dev.txt    # runtime + test + lint tools
+cp .env.example .env                   # then add ORS_API_KEY (optional, see below)
+python manage.py runserver             # http://127.0.0.1:8000
 ```
 
-Tests (all external APIs are mocked, so no network is needed):
+Without `ORS_API_KEY` the app uses the public OSRM demo server and Nominatim. That works, but
+OSRM uses a **car** profile. Get a free key at [openrouteservice.org](https://openrouteservice.org/dev/#/signup)
+for truck routing.
 
-```bash
-cd backend
-pytest
-```
+### Frontend
 
-## Running the frontend
-
-Requires Node 20+. Start the backend first.
+Start the backend first.
 
 ```bash
 cd frontend
 npm install
-cp .env.example .env   # VITE_API_URL=http://127.0.0.1:8000
-npm run dev            # http://localhost:5173
+cp .env.example .env    # VITE_API_URL=http://127.0.0.1:8000
+npm run dev             # http://localhost:5173
 ```
 
-Other scripts: `npm test` (Vitest unit tests), `npm run typecheck`, `npm run build`.
-The backend's `CORS_ALLOWED_ORIGINS` must include the frontend origin (by default
-`http://localhost:5173` and `http://127.0.0.1:5173`).
+The backend's `CORS_ALLOWED_ORIGINS` must include the frontend origin. The defaults are
+`http://localhost:5173` and `http://127.0.0.1:5173`.
 
-What the UI does:
-- Form with origin, destination, departure (defaults to now, max +48 h), load (lb) and interval;
-  validated in the browser and on the server (server field errors show under the field).
-- The 3 routes are drawn as GeoJSON layers in distinct colors; the recommended one is thicker and
-  labelled "Recommended". Hovering or clicking a card (or clicking a line) highlights that route.
-- Checkpoints are one GeoJSON circle layer colored by risk (Low green, Moderate yellow, High orange,
-  Severe red, No Travel purple), with the focused route's points larger. Clicking one opens a popup
-  with mile, ETA in the checkpoint's local timezone, wind, rain, snow, level and cause.
-- The map fits the routes when results arrive. A legend explains the colors.
-- Route cards: rank, status, distance, driving time, local arrival time, miles-by-level stacked bar,
-  average risk and why it is (not) recommended.
-- Friendly messages for invalid input, unknown places, no routes, all routes No Travel,
-  upstream outage (502) and backend unreachable.
-- **Weather heatmap** (panel at the top-left of the map): forecast for the corridor around the
-  routes from now to +48 h. Slider with the date/time, play/pause animation, variable selector
-  (risk, wind, rain, snow) with its legend, an on/off switch, a band on the slider showing when
-  the truck is on the road, and a 🚚 marker at the truck's estimated position for the selected hour.
+### Tests and lint
 
-### Routing provider
+The tests never call real services. External HTTP is blocked in the test setup and faked.
 
-| `ROUTING_PROVIDER` | Routes | Geocoding | Key |
-|---|---|---|---|
-| `ors` (default when `ORS_API_KEY` is set) | OpenRouteService `driving-hgv` | ORS geocode | free key at openrouteservice.org |
-| `osrm` (default without a key) | public OSRM demo server, `alternatives=3` | Nominatim | none |
+```bash
+cd backend
+pytest                 # 126 tests: rules, checkpoints, ranking, providers, weather, API
+ruff check .           # lint
+ruff format --check .  # formatting
 
-The OSRM demo server uses a **car** profile (no truck restrictions) and is rate-limited. Use it
-only as a fallback/demo.
+cd frontend
+npm test               # 35 Vitest unit tests
+npm run lint           # ESLint
+npm run typecheck      # TypeScript
+npm run build          # production build
+```
 
-## API
+### Environment variables
+
+| Backend (`backend/.env`) | Meaning | Default |
+|---|---|---|
+| `DJANGO_SECRET_KEY` | Django secret. Required when `DJANGO_DEBUG=false`. | dev-only value |
+| `DJANGO_DEBUG` | Debug mode. Must be `false` in production. | `true` |
+| `DJANGO_ALLOWED_HOSTS` | Comma-separated host names. On Render, `RENDER_EXTERNAL_HOSTNAME` is added automatically. | `localhost,127.0.0.1` |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated frontend origins, without a trailing slash. | both local 5173 origins |
+| `CORS_ALLOWED_ORIGIN_REGEXES` | Optional regexes, for example for Vercel preview URLs. | empty |
+| `ROUTING_PROVIDER` | `ors` or `osrm`. | `ors` if a key is set, else `osrm` |
+| `ORS_API_KEY` | OpenRouteService key. | empty |
+| `NOMINATIM_USER_AGENT` | User agent for Nominatim (their usage policy asks for one). | app name |
+| `WEATHER_CACHE_SECONDS` | How long forecasts stay cached. | `1800` |
+
+| Frontend (`frontend/.env`) | Meaning |
+|---|---|
+| `VITE_API_URL` | Backend base URL, for example `https://your-api.onrender.com`. Read at **build** time. |
+
+## APIs used and why
+
+| Service | Used for | Why |
+|---|---|---|
+| [OpenRouteService](https://openrouteservice.org/) `driving-hgv` | Truck routes and geocoding | Free key, and it has a real heavy-goods-vehicle profile, so the routes and times fit trucks. |
+| [OSRM demo server](https://project-osrm.org/) + [Nominatim](https://nominatim.org/) | Fallback routes and geocoding | No key needed, so the app runs right after cloning. Car profile only, rate-limited. |
+| [Open-Meteo](https://open-meteo.com/) | Hourly wind, rain, showers and snowfall | Free, no key, global, hourly forecasts up to 16 days, and many locations per request (one request covers every checkpoint). |
+| [OpenFreeMap](https://openfreemap.org/) | Base map tiles | Free vector tiles with no key and no usage limit, made for MapLibre. |
+
+## Risk logic
+
+Each checkpoint gets a level from its wind, rain and snow at the forecast hour closest to the
+truck's arrival.
+
+| Condition | Low | Moderate | High | Severe | No Travel |
+|---|---|---|---|---|---|
+| Wind | < 25 mph | 25–34 | 35–44 | 45–54 | ≥ 55 mph |
+| Rain | < 0.10 in/h | 0.10–0.25 | 0.25–0.50 | 0.50–1.00 | > 1.00 |
+| Snow | < 0.5 in/h | 0.5–1.0 | 1.0–2.0 | 2.0–3.0 | > 3.0 |
+
+Load rules (wind is more dangerous for heavy trucks):
+- wind ≥ 55 mph → No Travel for any load;
+- wind 45–54 mph and load > 30,000 lb → No Travel;
+- wind 35–44 mph and load > 40,000 lb → Severe.
+
+The checkpoint's level is the **worst** of wind, rain and snow. The load rules can then raise it,
+never lower it. The popup lists the causes (for example `wind`, `snow` or `wind+load`).
+
+## Recommendation logic
+
+Each checkpoint stands for the stretch of road that **ends** at it. That gives every route a count
+of miles at each level and a mile-weighted average risk (Low = 0 … No Travel = 4).
+
+Routes are ranked by:
+1. fewest Severe miles;
+2. then fewest High miles;
+3. then lowest average risk;
+4. then shortest driving time.
+
+A route with any No Travel stretch is ranked last and marked "Not recommended". If every route has
+one, no route is recommended and the app suggests a different departure time. The top card
+explains the first rule that separated it from the runner-up, for example
+"Fewest Severe miles (0 vs 50 mi)".
+
+## Assumptions
+
+**Risk rules**
+- **Range edges:** the lower edge is included and the upper edge is not (rain 0.25 = High,
+  wind 35 = High).
+- **No Travel for rain and snow is strictly greater:** exactly 1.00 in/h of rain and 3.0 in/h of
+  snow are Severe. No Travel for wind includes 55 mph.
+- **Load rules use strict ">":** exactly 30,000 lb or 40,000 lb does not trigger them.
+- `causes` lists the conditions at the final level. `wind+load` means a load rule decided it.
+
+**Checkpoints and arrival times**
+- Checkpoints sit at N, 2N, 3N… miles and at the destination, so the last stretch may be shorter.
+  The origin itself is not sampled.
+- Distance is measured along the route line (haversine between its points).
+- **Arrival time** = departure + driving time to that point. The app uses the provider's per-step
+  (ORS) or per-segment (OSRM) times, scaled to the route's total time. If those times look
+  inconsistent, it falls back to time in proportion to distance.
+- No rest stops, mandatory breaks (hours-of-service rules), traffic or weather slow-downs are added.
+- Times are stored with a timezone and compared in UTC. Each checkpoint also shows its local time,
+  using the timezone Open-Meteo reports for that place.
+
+**Weather**
+- The app uses the forecast hour **closest** to the arrival time.
+- Open-Meteo reports rain and snow as the total of the previous hour. The app uses that total as
+  the in/h rate.
+- **Rain = Open-Meteo `rain` + `showers`.** Open-Meteo reports showers separately. `precipitation`
+  is not used because it also counts melted snow.
+- **Units are checked, not trusted.** The app asks for mph and inches, then reads the units of
+  every response and converts if needed. Unknown units raise an error instead of giving a wrong
+  risk. (Checked against the live API on 2026-12-13: snowfall comes back in inches when inches
+  are requested.)
+- Departures can be up to 48 h ahead, but the app fetches 7 forecast days, so the last checkpoints
+  of a long trip still get a forecast.
+- Forecasts are cached for 30 minutes per location (rounded to about 1 km) and hour.
+
+**Ranking**
+- Values are rounded before they are compared (miles to 0.01, average risk to 4 decimals), so tiny
+  float differences never decide a ranking. Exact ties keep the provider's order.
+
+**Routes**
+- The hosted ORS API returns alternative routes only for trips under 100 km
+  ([ORS limits](https://giscience.github.io/openrouteservice/hosted-api-restrictions)). Its docs
+  don't say whether that is road or straight-line distance, so the app asks for alternatives only
+  under 100 km straight-line and retries without them if ORS refuses.
+- When fewer than 3 different routes come back, the app forces extra ones: it routes through a
+  point pushed sideways from the trip's midpoint by 15% of the straight-line distance (left, then
+  right, then 30%). Routes within 1% of an existing one in distance and time are dropped as
+  duplicates. These routes are tagged "Detour". They are real, drivable routes, but not always
+  ones a dispatcher would pick.
+- If a detour point can't be routed (for example, it falls in the sea), it is skipped, so a few
+  trips get fewer than 3 routes. The UI says so.
+- Geocoding uses the first match, so an ambiguous name like "Springfield" should include the state.
+
+**Heatmap**
+- It covers points within 40 km of any route, on an even grid of at most 300 points. Spacing
+  starts at 8 km and grows until the grid fits (Dallas → Denver: about 280 points, 27 km apart).
+- Hour 0 is the current UTC hour, and hours run 0 to 48.
+- Heatmap risk uses **the same cargo weight** as the trip, so a color means the same on the
+  heatmap and on a checkpoint: the risk *this* truck would face there at that hour.
+- A plan's corridor is kept for 1 hour. After that the heatmap asks you to plan the trip again.
+
+## Performance notes
+
+- **Two requests instead of one.** `/api/plan/` returns the routes as soon as they are ready and
+  saves the heatmap grid under a `plan_id`. The frontend then fetches the heatmap, so the routes
+  never wait for ~300 extra forecasts and the browser never re-sends route geometry.
+- **Batched weather calls.** All checkpoints of all routes go into one multi-location Open-Meteo
+  request (50 locations per request). The heatmap uses batches of 100 points sent 4 at a time:
+  about 1.2 s for 300 points. Results are cached.
+- **Small payloads.** Responses are gzip-compressed: the heatmap goes from about 200 KB to 21 KB.
+- **Smooth slider.** The map data is loaded once per search, with every hour and variable stored
+  in each point. Moving the slider only changes which value the heatmap layer reads: no new data,
+  no requests, at most one map update per frame. Measured on a production build: 48 slider steps
+  in about 0.5 s with no main-thread task over 50 ms.
+- **Checkpoints are one map layer**, not hundreds of DOM markers.
+
+## API reference
+
+`GET /api/health/` → `{"status": "ok"}`. Used by Render's health check and the frontend's wake-up ping.
 
 `POST /api/plan/`
 
@@ -90,40 +329,39 @@ curl -X POST http://127.0.0.1:8000/api/plan/ \
   }'
 ```
 
-`origin`/`destination` also accept `"lat,lon"` (for example `"32.7767,-96.7970"`).
+Validation errors return HTTP 400 with a message per field:
+- `interval_miles` must be 10, 25 or 50;
+- `load_weight_lb` must be greater than 0;
+- `departure_time` must be ISO 8601 **with a timezone**, from now (15 minutes of tolerance) to 48 h ahead;
+- origin and destination must differ. Unknown places return `{"detail": "Could not find ..."}`.
 
-Validation (HTTP 400 with per-field messages):
-- `interval_miles` must be 10, 25 or 50
-- `load_weight_lb` > 0
-- `departure_time` is ISO 8601 **with a timezone**, from now (15 min of tolerance) up to 48 h ahead
-- origin ≠ destination; unknown places return `{"detail": "Could not find ..."}`
+If a routing or weather service fails, the API returns HTTP 502 with a `detail`.
 
-Upstream failures (routing/weather service down) return HTTP 502 with `detail`.
-
-Response (abridged):
+Response (shortened):
 
 ```jsonc
 {
+  "plan_id": "3f2a…",                       // pass to /api/heatmap/
   "origin": {"label": "...", "lat": 32.77, "lon": -96.79},
   "destination": {...},
-  "provider": "ors",
-  "recommended_route_id": "route-2",        // null if every route has a No Travel tramo
-  "recommendation_reason": "Fewest Severe miles (0 vs 50 mi).",  // first criterion that beat #2
+  "provider": "ors",                        // or "osrm"
+  "recommended_route_id": "route-2",        // null if every route has a No Travel stretch
+  "recommendation_reason": "Fewest Severe miles (0 vs 50 mi).",
   "routes": [                               // sorted by rank
     {
       "id": "route-2", "rank": 1, "recommended": true, "not_recommended": false,
-      "status": "Recommended",              // "Alternative" | "Not recommended" (has a No Travel tramo)
-      "source": "provider",                 // or "detour" (see below)
+      "status": "Recommended",              // "Alternative" | "Not recommended"
+      "source": "provider",                 // or "detour"
       "summary": "US 287, I 25",
       "distance_miles": 792.4, "duration_s": 46000, "arrival_time": "...",
       "max_risk_level": "Moderate", "average_risk": 0.21,
       "miles_by_level": {"Low": 640.2, "Moderate": 152.0, "High": 0, "Severe": 0, "No Travel": 0},
-      "geometry": {"type": "LineString", "coordinates": [[lon, lat], ...]},
+      "geometry": {"type": "LineString", "coordinates": [[-96.79, 32.77], ...]},
       "checkpoints": [
         {
           "index": 0, "lat": 33.05, "lon": -97.01, "mile": 25.0, "segment_miles": 25.0,
           "eta": "2026-12-14T14:31:00+00:00", "forecast_time": "2026-12-14T15:00:00+00:00",
-          "timezone": "America/Chicago",    // checkpoint's local timezone (from Open-Meteo)
+          "timezone": "America/Chicago",
           "wind_mph": 12.3, "rain_in_per_hr": 0.0, "snow_in_per_hr": 0.0,
           "risk_level": "Low", "risk_score": 0, "causes": [], "load_rule_applied": false
         }
@@ -133,138 +371,108 @@ Response (abridged):
 }
 ```
 
-`POST /api/heatmap/` with `{"plan_id": "<from /api/plan/>"}` returns the corridor forecast:
+`POST /api/heatmap/` with `{"plan_id": "..."}`:
 
 ```jsonc
 {
-  "plan_id": "…", "start_time": "2026-12-14T08:00:00+00:00",  // hour 0 = current UTC hour
+  "plan_id": "…", "start_time": "2026-12-14T08:00:00+00:00",   // hour 0 = current UTC hour
   "hours": 49, "spacing_km": 27.3, "radius_km": 40, "load_weight_lb": 35000,
   "points": [[33.0, -97.0], ...],          // [lat, lon], up to 300
-  "wind": [[...per point...], ...],        // [hour][point], mph
+  "wind": [[...one value per point...], ...],   // [hour][point], mph
   "rain": [[...]], "snow": [[...]],        // in/h
   "risk": [[0, 2, ...], ...]               // 0 Low … 4 No Travel
 }
 ```
-404 if the plan expired (plans are kept 1 h), 400 for a malformed id, 502 if Open-Meteo fails.
 
-## Risk rules
+It returns 404 if the plan expired, 400 for a malformed id and 502 if Open-Meteo fails.
 
-| Condition | Low | Moderate | High | Severe | No Travel |
-|---|---|---|---|---|---|
-| Wind | <25 mph | 25–34 | 35–44 | 45–54 | ≥55 mph |
-| Rain | <0.10 in/h | 0.10–0.25 | 0.25–0.50 | 0.50–1.00 | >1.00 |
-| Snow | <0.5 in/h | 0.5–1.0 | 1.0–2.0 | 2.0–3.0 | >3.0 |
+## Deployment
 
-Load rules: wind ≥55 mph → No Travel for any load; wind 45–54 mph and load >30,000 lb → No Travel;
-wind 35–44 mph and load >40,000 lb → Severe.
+### Backend on Render
 
-Ranking: (1) fewer Severe miles, (2) fewer High miles, (3) lower average risk, (4) shorter time.
+The repo includes a [`render.yaml`](render.yaml) Blueprint.
 
-## Assumptions
+1. In Render, choose **New → Blueprint** and pick this repository. It creates a free Python web
+   service with Root Directory `backend`, build `pip install -r requirements.txt`, start command
+   `gunicorn config.wsgi:application ...` and health check `/api/health/`.
+2. Fill in the two values Render asks for:
+   - `ORS_API_KEY`: your OpenRouteService key;
+   - `CORS_ALLOWED_ORIGINS`: your Vercel URL, for example `https://your-app.vercel.app`
+     (no trailing slash). You can fill it in after the frontend is deployed.
+3. `DJANGO_SECRET_KEY` is generated by Render. `DJANGO_DEBUG=false` and the allowed hosts are set
+   by the Blueprint.
+4. Open `https://<your-service>.onrender.com/api/health/` and check that it returns `{"status": "ok"}`.
 
-- **Boundaries:** lower bound inclusive, upper bound exclusive (rain 0.25 = High, wind 35 = High).
-  For rain/snow "No Travel" is strictly greater (>1.00, >3.0), so exactly 1.00 in/h of rain and
-  3.0 in/h of snow are Severe. Wind No Travel is inclusive (≥55).
-- **Load rules use strict ">":** exactly 30,000 lb or 40,000 lb does not trigger them.
-- **Checkpoint risk** = worst of wind/rain/snow, then raised by the load rules if they are stricter
-  (they never lower it). `causes` lists the conditions at the final level; `"wind+load"` means the
-  load rule decided it.
-- **Numeric levels:** Low=0, Moderate=1, High=2, Severe=3, No Travel=4.
-- **Checkpoint placement:** checkpoints at N, 2N, 3N… miles and at the destination (the last
-  tramo may be shorter). Distance is cumulative haversine along the route geometry.
-- **Miles per level:** each checkpoint represents the tramo that **ends** at it (`segment_miles`).
-  The origin itself is not sampled.
-- **Average risk** = mile-weighted mean of the numeric levels.
-- **No Travel:** a route with any No Travel tramo is ranked last, flagged `not_recommended: true` and gets `status: "Not recommended"`.
-  If every route has one, `recommended_route_id` is `null`.
-- Values are rounded before comparing (miles to 0.01, average risk to 4 decimals) so float noise
-  never breaks a tie. Full ties keep provider order.
-- **ETA:** departure + travel time up to the checkpoint. The provider's per-step (ORS) or
-  per-segment (OSRM annotations) durations are used when available, rescaled to the route's total
-  duration; otherwise travel time is proportional to distance. No rest stops or HOS breaks.
-- **Weather at the ETA:** the forecast hour nearest the ETA. Open-Meteo precipitation is the sum
-  over the preceding hour, so it is used directly as an in/h rate.
-- **Rain** = Open-Meteo `rain` + `showers` (it reports convective showers separately from `rain`;
-  `precipitation` would also include snow water equivalent).
-- **Snowfall units:** Open-Meteo documents snowfall in centimetres ("cm (inch)"), but the docs
-  don't say whether `precipitation_unit=inch` applies to it. Checked against the live API
-  (2026-12-13): with `precipitation_unit=inch`, `hourly_units.snowfall` is `"inch"` (and `"cm"`
-  without it). The client still reads `hourly_units` from every response and converts cm/mm →
-  inches (same for rain and wind), so a future change can't silently skew the snow risk.
-  Unknown units fail loudly.
-- **Departure window:** up to 48 h ahead as requested. The client fetches 7 forecast days, so long
-  trips whose later checkpoints are beyond 48 h still get a forecast.
-- **Weather cache:** Django local-memory cache, key = coordinates rounded to 2 decimals (~1 km) +
-  UTC forecast hour, 30 min TTL (`WEATHER_CACHE_SECONDS`). One fetch stores every hour for that
-  location. All checkpoints of all routes go in one batched multi-location request
-  (up to 50 locations per request).
+Without the Blueprint, create a Web Service by hand with the same Root Directory, commands and
+environment variables.
 
-### Weather heatmap
+gunicorn runs **1 worker with 8 threads**. The forecast cache and the `plan_id` hand-off live in
+process memory, so a second worker would not see the first one's plans.
 
-- **Separate endpoint.** `/api/plan/` builds the corridor grid (a few ms), stores it in the cache
-  under a `plan_id` and returns. The frontend then calls `/api/heatmap/` once, so the routes show
-  up without waiting for ~300 extra forecasts and the client never re-sends route geometries.
-- **Corridor grid:** points within 40 km of any route on a uniform km grid. Spacing starts at
-  max(8 km, √(2·r·L/300)) and grows by 12% until there are ≤ 300 points (Dallas → Denver: ~280
-  points at ~27 km). Route lookups use a bucketed spatial index. Points are rounded to 2 decimals.
-- **Weather:** hourly wind, rain + showers and snowfall for hours 0–48 from the current UTC hour,
-  via `start_hour`/`end_hour`. Multi-location requests of 100 points run in parallel (~1.2 s for
-  300 points). The raw series is cached per corridor (hash of the points) and start hour.
-- **Risk in the heatmap uses the user's cargo weight**, like the checkpoints, so a color means the
-  same thing on a cell and on a checkpoint: what *this* truck would face there at that hour. It is
-  computed from unrounded values (values are rounded only for transport).
-- **Responses are gzip-compressed** (`GZipMiddleware`): ~200 KB → ~21 KB.
-- **Smooth slider:** the GeoJSON source is set once per search, with every hour and variable stored
-  in each point's properties (e.g. `wind12`, precomputed as 0–1 weights). The slider only changes
-  which property `heatmap-weight` reads; it never re-sends data or makes requests. Map updates are
-  throttled to one per animation frame, and the slider state lives in the heatmap component, so
-  moving it doesn't re-render the route cards. Measured on a production build: 48 slider steps in
-  ~0.5 s with no main-thread task over 50 ms.
-- **Colors match the risk scale:** each variable's value is mapped piecewise-linearly so its
-  Moderate/High/Severe/No Travel thresholds land on weights 0.25/0.5/0.75/1, and the heatmap
-  intensity is set so a uniform field of weight *w* renders at density ≈ *w*. The blur radius is
-  2× the grid spacing at every zoom.
-- **Open-Meteo quota:** each location counts as one call, so a search costs ~300 (heatmap) + the
-  checkpoints. The free tier (10,000 calls/day) allows roughly 25 uncached searches per day.
+### Frontend on Vercel
 
-### Three route options
+1. **Add New → Project**, import this repository, set **Root Directory** to `frontend`. Vercel
+   detects Vite: build `npm run build`, output `dist`.
+2. Add the environment variable `VITE_API_URL` = your Render URL, for example
+   `https://your-service.onrender.com`.
+3. Deploy. Then put the Vercel URL in Render's `CORS_ALLOWED_ORIGINS`. Render redeploys when you
+   save an environment variable.
 
-- The hosted ORS API limits "Distance (alternative & round trip)" to **100 km** and
-  "Alternative route count" to **3**
-  ([hosted API restrictions](https://giscience.github.io/openrouteservice/hosted-api-restrictions)).
-  The docs don't say whether that is road or straight-line distance, nor what happens past it.
-  The backend therefore asks for alternatives only when the straight-line distance is under
-  100 km, and retries without them if ORS rejects the request. In practice almost every truck
-  trip (Dallas → Denver is ~800 mi) gets **one** route from ORS, and the other two come from
-  detours.
-- ETAs use ORS per-step durations. The docs don't define what step `way_points` index, so the
-  backend checks that they are contiguous indices into the route geometry; if not, it falls back
-  to distance-proportional ETAs instead of guessing.
-- **If the provider returns fewer than 3 distinct routes**, extra alternatives are forced by routing
-  through a waypoint pushed sideways from the origin-destination midpoint by 15% of the
-  straight-line distance (left, then right, then 30% left/right). Routes within 1% in distance
-  and duration of an existing one are dropped as duplicates. These routes have `"source": "detour"`.
-  They are real drivable routes but not necessarily ones a dispatcher would choose.
-- If the waypoint cannot be routed (for example, it falls in the sea), that offset is skipped, so
-  rarely fewer than 3 routes are returned.
+`VITE_API_URL` is baked in at build time, so redeploy the frontend after changing it. The app is a
+single page with no client-side routes, so it needs no rewrite rules. To let Vercel preview
+deployments call the API, set `CORS_ALLOWED_ORIGIN_REGEXES` on Render, for example
+`^https://your-app-.*\.vercel\.app$`.
 
-## Future work: adapting to Colombia
+## Known limitations
 
-The stack already works in Colombia: ORS, OSRM, Nominatim and Open-Meteo are global, and
-Colombian cities geocode fine (try `"Bogotá"` → `"Medellín"`). What would need to change for a
-Colombian carrier is the domain, not the architecture:
+- **Long trips get one route from ORS.** The other two are forced detours, which may be less
+  realistic than a dispatcher's own alternatives.
+- **The OSRM fallback uses a car profile**, so it ignores truck restrictions and gives car speeds.
+- **Arrival times are simple:** no traffic, no rest breaks, no slower driving in bad weather.
+- **Weather is sampled at points.** Bad weather between two checkpoints is missed. The 10-mile
+  interval or the heatmap help here.
+- **Hourly forecast resolution.** The app uses the closest hour, and forecasts 1–2 days out are
+  uncertain.
+- **Only wind, rain and snow** are rated. Ice, fog, visibility, extreme temperatures, official
+  weather alerts and road closures are not.
+- **In-memory state.** Plans and cached forecasts live in one process. They are lost when the free
+  server sleeps or restarts (the heatmap then asks you to plan again), and the API can't run more
+  than one worker or instance.
+- **Free quotas.** Open-Meteo allows 10,000 location-calls a day. A search uses ~300 for the
+  heatmap plus the checkpoints, so about 25 uncached searches a day. ORS and the OSRM demo also
+  have daily and per-minute limits.
+- **Cold starts.** The first request after a quiet period can take up to a minute on Render's free plan.
+- **No accounts or API rate limiting.** Fine for a demo, not for public production use.
+- **Small screens:** the heatmap panel takes a large part of the short map.
 
-| Area | Current (US brief) | Colombia |
+## What I would improve with more time
+
+- Use Redis for the cache and plan storage, so the API can run several workers and survive restarts.
+- Suggest a better departure time ("leaving 3 hours later avoids the snow over Raton Pass").
+- Add hours-of-service rest stops and weather-based speed reductions to the arrival times.
+- Add ice, visibility and temperature, plus official alerts (for example, National Weather
+  Service alerts in the US).
+- Self-host ORS or use a commercial truck-routing API to get real alternatives for long trips.
+- Simplify route lines before sending them. Dallas → Denver sends ~29,000 points (about 700 KB,
+  or 210 KB gzipped); a few thousand would draw the same lines.
+- Add place autocomplete and a choice between ambiguous matches.
+- Add end-to-end browser tests and a CI pipeline that runs tests, lint and the build on every push.
+- Make the heatmap panel collapsible on phones, and offer metric units.
+
+### Adapting it to Colombia
+
+The stack already works there: ORS, OSRM, Nominatim and Open-Meteo are global, and Colombian
+cities geocode fine (try "Bogotá" → "Medellín"). What changes is the domain, not the architecture:
+
+| Area | Now (US brief) | Colombia |
 |---|---|---|
 | Units | lb, mph, miles, in/h | tonnes, km/h, km, mm/h |
-| Main hazards | wind, rain, snow | heavy rain (landslides, road closures) and mountain fog; snow is irrelevant |
-| Load rules | 30,000 / 40,000 lb thresholds | per vehicle configuration (e.g. a 3S3 tractor-trailer reaches ~52 t gross) |
-| Rain thresholds | US-oriented | would trigger constantly in the tropics; need calibration with local data |
-| Travel times | ORS `driving-hgv` | mountain passes (e.g. La Línea) make trucks far slower than cars; HGV profile is a must |
-| Extra data | — | IDEAM weather alerts, INVÍAS road-status/closures |
+| Main hazards | wind, rain, snow | heavy rain (landslides, road closures) and mountain fog; no snow |
+| Load rules | 30,000 / 40,000 lb | per vehicle type (a 3S3 tractor-trailer reaches ~52 t gross) |
+| Rain thresholds | US-oriented | would trigger all the time in the tropics; need local calibration |
+| Travel times | ORS `driving-hgv` | mountain passes (such as La Línea) make trucks far slower than cars |
+| Extra data | none | IDEAM weather alerts, INVÍAS road status and closures |
 
-How the code supports it: thresholds and load rules are isolated in `routing/risk.py` (pure
-functions), units are converted at the weather-client boundary, and `RoutingProvider` makes the
-routing source swappable. A "region profile" (units + thresholds + hazards) could be selected per
-request without touching checkpoints or ranking. The UI could also show metric units while the
-rules keep working in imperial internally.
+The rules live in `routing/risk.py` (pure functions), units are converted where weather data
+enters the app, and the routing provider is swappable. A "region profile" (units, thresholds,
+hazards) could be chosen per request without touching checkpoints or ranking.
