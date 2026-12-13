@@ -1,0 +1,52 @@
+from datetime import timedelta
+
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from rest_framework import serializers
+
+FORECAST_WINDOW = timedelta(hours=48)
+PAST_TOLERANCE = timedelta(minutes=15)  # allow "now" sent a few minutes late
+INTERVAL_CHOICES = (10, 25, 50)
+
+
+class AwareDateTimeField(serializers.DateTimeField):
+    """ISO 8601 datetime that must carry a timezone (DRF would silently assume server time)."""
+
+    def to_internal_value(self, value):  # type: ignore[no-untyped-def]
+        parsed = parse_datetime(value) if isinstance(value, str) else None
+        if parsed is not None and parsed.tzinfo is None:
+            raise serializers.ValidationError(
+                "Include a timezone offset, e.g. 2026-12-14T08:00:00-06:00 or ...Z."
+            )
+        return super().to_internal_value(value)
+
+
+class PlanRequestSerializer(serializers.Serializer):
+    origin = serializers.CharField(max_length=200, trim_whitespace=True)
+    destination = serializers.CharField(max_length=200, trim_whitespace=True)
+    departure_time = AwareDateTimeField()
+    load_weight_lb = serializers.FloatField()
+    interval_miles = serializers.ChoiceField(
+        choices=INTERVAL_CHOICES,
+        error_messages={"invalid_choice": "Must be one of 10, 25 or 50 miles."},
+    )
+
+    def validate_load_weight_lb(self, value: float) -> float:
+        if value <= 0:
+            raise serializers.ValidationError("Must be greater than 0 lb.")
+        return value
+
+    def validate_departure_time(self, value):  # type: ignore[no-untyped-def]
+        now = timezone.now()
+        if value < now - PAST_TOLERANCE:
+            raise serializers.ValidationError("Departure time cannot be in the past.")
+        if value > now + FORECAST_WINDOW:
+            raise serializers.ValidationError(
+                "Departure must be within the next 48 hours (forecast limit)."
+            )
+        return value
+
+    def validate(self, attrs: dict) -> dict:
+        if attrs["origin"].casefold() == attrs["destination"].casefold():
+            raise serializers.ValidationError("Origin and destination must be different.")
+        return attrs

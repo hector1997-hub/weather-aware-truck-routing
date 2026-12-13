@@ -1,0 +1,30 @@
+# CLAUDE.md
+
+Technical assessment for a Full Stack (React + Django) role: "Weather-Aware Truck Routing".
+Total time budget is 16 h, so correctness and clarity come before extra features. Work proceeds in
+phases; after each phase, stop, explain how to test it and wait for the user's OK.
+The full brief is in `promt.md` (untracked; the user's file, don't commit or edit it).
+
+## Layout
+- `backend/`: Django 5 + DRF, Python 3.12. Project `config`, app `routing`.
+  - `routing/risk.py`: pure risk rules (thresholds, load rules, `assess_checkpoint`).
+  - `routing/checkpoints.py`: checkpoints every N miles plus ETA.
+  - `routing/recommend.py`: per-route summary and ranking.
+  - `routing/services/routing_provider.py`: `RoutingProvider` (ORS hgv / OSRM+Nominatim) and
+    detour alternatives when fewer than 3 routes come back.
+  - `routing/services/weather.py`: Open-Meteo multi-location client with per-hour cache.
+  - `routing/planner.py`: orchestration. `routing/views.py`: `POST /api/plan/`.
+- `frontend/`: phase 2 (React). Placeholder only.
+
+## Commands (from `backend/`)
+- Tests: `.venv/Scripts/python -m pytest` (Windows) / `.venv/bin/python -m pytest`
+- Server: `.venv/Scripts/python manage.py runserver`
+
+## Conventions
+- Coordinates are `(lon, lat)` internally (GeoJSON order); the API exposes `lat`/`lon` keys.
+- Datetimes are timezone-aware; the weather lookup works in UTC.
+- Tests never hit the network: `conftest.py` blocks `requests.Session.request`; inject
+  `FakeSession` or monkeypatch `views.get_provider` / `views.get_weather_client`.
+- Secrets only in `backend/.env` (gitignored). Keep `.env.example` in sync with settings.
+- Business-rule assumptions live in README "Assumptions"; update it when a rule changes.
+- Type hints, small functions, no over-engineering. Small commits with clear messages.
