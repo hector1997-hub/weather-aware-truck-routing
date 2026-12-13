@@ -114,7 +114,8 @@ function CheckpointDetails({ checkpoint, routeRank }: { checkpoint: Checkpoint; 
 export function RouteMap({ plan, activeRouteId, onSelectRoute }: Props) {
   const mapRef = useRef<MapRef>(null);
   const [loaded, setLoaded] = useState(false);
-  const [popup, setPopup] = useState<{ routeId: string; index: number } | null>(null);
+  // The popup remembers its plan, so a new plan hides it without resetting state in an effect.
+  const [popup, setPopup] = useState<{ planId: string; routeId: string; index: number } | null>(null);
   const [cursor, setCursor] = useState<string>("");
 
   const routes = useMemo(() => plan?.routes ?? [], [plan]);
@@ -123,7 +124,6 @@ export function RouteMap({ plan, activeRouteId, onSelectRoute }: Props) {
   const checkpointData = useMemo(() => checkpointsGeoJSON(routes, focusId), [routes, focusId]);
 
   useEffect(() => {
-    setPopup(null);
     const bounds = routesBounds(routes);
     const map = mapRef.current;
     if (!loaded || !bounds || !map) return;
@@ -137,15 +137,16 @@ export function RouteMap({ plan, activeRouteId, onSelectRoute }: Props) {
   const recommended = routes.find((r) => r.recommended);
   const labelAt = recommended?.geometry.coordinates[Math.floor(recommended.geometry.coordinates.length / 2)];
 
-  const popupRoute = popup ? routes.find((r) => r.id === popup.routeId) : undefined;
-  const popupCheckpoint = popupRoute?.checkpoints[popup!.index];
+  const openPopup = popup && popup.planId === plan?.plan_id ? popup : null;
+  const popupRoute = openPopup ? routes.find((r) => r.id === openPopup.routeId) : undefined;
+  const popupCheckpoint = openPopup ? popupRoute?.checkpoints[openPopup.index] : undefined;
 
   const handleClick = (event: MapLayerMouseEvent) => {
     const feature = event.features?.[0];
     if (!feature) return setPopup(null);
     const props = feature.properties as Record<string, unknown>;
     if (feature.layer.id === CHECKPOINT_LAYER) {
-      setPopup({ routeId: String(props.routeId), index: Number(props.index) });
+      if (plan) setPopup({ planId: plan.plan_id, routeId: String(props.routeId), index: Number(props.index) });
     } else if (feature.layer.id === ROUTE_LAYER) {
       onSelectRoute(String(props.id));
     }
