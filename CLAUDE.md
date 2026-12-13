@@ -14,11 +14,17 @@ The full brief is in `promt.md` (untracked; the user's file, don't commit or edi
     detour alternatives when fewer than 3 routes come back.
   - `routing/services/weather.py`: Open-Meteo multi-location client with per-hour cache.
   - `routing/planner.py`: orchestration. `routing/views.py`: `POST /api/plan/`.
-- `frontend/`: phase 2 (React). Placeholder only.
+- `frontend/`: React 19 + Vite + TS, react-map-gl/maplibre, MUI, TanStack Query.
+  - `src/api/`: types mirroring the backend JSON, `planTrip` + `toApiError` (DRF errors -> UI).
+  - `src/lib/`: pure, unit-tested helpers (validation, formatting, GeoJSON builders, colors).
+  - `src/components/`: `PlanForm`, `RouteCard` + `RiskBar`, `RouteMap` (GeoJSON layers, no DOM
+    markers per point), `RiskLegend`. `App.tsx` holds selection/hover state.
 
-## Commands (from `backend/`)
-- Tests: `.venv/Scripts/python -m pytest` (Windows) / `.venv/bin/python -m pytest`
-- Server: `.venv/Scripts/python manage.py runserver`
+## Commands
+- Backend (from `backend/`): tests `.venv/Scripts/python -m pytest`, server
+  `.venv/Scripts/python manage.py runserver`.
+- Frontend (from `frontend/`): `npm run dev`, `npm test`, `npm run typecheck`, `npm run build`.
+- The user makes git commits themselves: propose `git add`/`git commit` commands, don't run them.
 
 ## Conventions
 - Coordinates are `(lon, lat)` internally (GeoJSON order); the API exposes `lat`/`lon` keys.

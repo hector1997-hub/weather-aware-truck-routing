@@ -6,7 +6,8 @@ forecast every 10/25/50 miles **at the truck's estimated arrival time at each ch
 classifies the risk, and recommends a route.
 
 - `backend/`: Django 5 + Django REST Framework (Python 3.12)
-- `frontend/`: React (phase 2, not built yet)
+- `frontend/`: React 19 + Vite + TypeScript, MapLibre GL (via react-map-gl), Material UI,
+  TanStack Query. Base map: OpenFreeMap (free, no key).
 
 ## Running the backend
 
@@ -25,6 +26,35 @@ Tests (all external APIs are mocked, so no network is needed):
 cd backend
 pytest
 ```
+
+## Running the frontend
+
+Requires Node 20+. Start the backend first.
+
+```bash
+cd frontend
+npm install
+cp .env.example .env   # VITE_API_URL=http://127.0.0.1:8000
+npm run dev            # http://localhost:5173
+```
+
+Other scripts: `npm test` (Vitest unit tests), `npm run typecheck`, `npm run build`.
+The backend's `CORS_ALLOWED_ORIGINS` must include the frontend origin (by default
+`http://localhost:5173` and `http://127.0.0.1:5173`).
+
+What the UI does:
+- Form with origin, destination, departure (defaults to now, max +48 h), load (lb) and interval;
+  validated in the browser and on the server (server field errors show under the field).
+- The 3 routes are drawn as GeoJSON layers in distinct colors; the recommended one is thicker and
+  labelled "Recommended". Hovering or clicking a card (or clicking a line) highlights that route.
+- Checkpoints are one GeoJSON circle layer colored by risk (Low green, Moderate yellow, High orange,
+  Severe red, No Travel purple), with the focused route's points larger. Clicking one opens a popup
+  with mile, ETA in the checkpoint's local timezone, wind, rain, snow, level and cause.
+- The map fits the routes when results arrive. A legend explains the colors.
+- Route cards: rank, status, distance, driving time, local arrival time, miles-by-level stacked bar,
+  average risk and why it is (not) recommended.
+- Friendly messages for invalid input, unknown places, no routes, all routes No Travel,
+  upstream outage (502) and backend unreachable.
 
 ### Routing provider
 
@@ -70,6 +100,7 @@ Response (abridged):
   "destination": {...},
   "provider": "ors",
   "recommended_route_id": "route-2",        // null if every route has a No Travel tramo
+  "recommendation_reason": "Fewest Severe miles (0 vs 50 mi).",  // first criterion that beat #2
   "routes": [                               // sorted by rank
     {
       "id": "route-2", "rank": 1, "recommended": true, "not_recommended": false,
@@ -84,6 +115,7 @@ Response (abridged):
         {
           "index": 0, "lat": 33.05, "lon": -97.01, "mile": 25.0, "segment_miles": 25.0,
           "eta": "2026-12-14T14:31:00+00:00", "forecast_time": "2026-12-14T15:00:00+00:00",
+          "timezone": "America/Chicago",    // checkpoint's local timezone (from Open-Meteo)
           "wind_mph": 12.3, "rain_in_per_hr": 0.0, "snow_in_per_hr": 0.0,
           "risk_level": "Low", "risk_score": 0, "causes": [], "load_rule_applied": false
         }
@@ -165,3 +197,24 @@ Ranking: (1) fewer Severe miles, (2) fewer High miles, (3) lower average risk, (
   They are real drivable routes but not necessarily ones a dispatcher would choose.
 - If the waypoint cannot be routed (for example, it falls in the sea), that offset is skipped, so
   rarely fewer than 3 routes are returned.
+
+## Future work: adapting to Colombia
+
+The stack already works in Colombia: ORS, OSRM, Nominatim and Open-Meteo are global, and
+Colombian cities geocode fine (try `"Bogotá"` → `"Medellín"`). What would need to change for a
+Colombian carrier is the domain, not the architecture:
+
+| Area | Current (US brief) | Colombia |
+|---|---|---|
+| Units | lb, mph, miles, in/h | tonnes, km/h, km, mm/h |
+| Main hazards | wind, rain, snow | heavy rain (landslides, road closures) and mountain fog; snow is irrelevant |
+| Load rules | 30,000 / 40,000 lb thresholds | per vehicle configuration (e.g. a 3S3 tractor-trailer reaches ~52 t gross) |
+| Rain thresholds | US-oriented | would trigger constantly in the tropics; need calibration with local data |
+| Travel times | ORS `driving-hgv` | mountain passes (e.g. La Línea) make trucks far slower than cars; HGV profile is a must |
+| Extra data | — | IDEAM weather alerts, INVÍAS road-status/closures |
+
+How the code supports it: thresholds and load rules are isolated in `routing/risk.py` (pure
+functions), units are converted at the weather-client boundary, and `RoutingProvider` makes the
+routing source swappable. A "region profile" (units + thresholds + hazards) could be selected per
+request without touching checkpoints or ranking. The UI could also show metric units while the
+rules keep working in imperial internally.
