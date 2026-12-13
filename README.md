@@ -13,9 +13,10 @@ the risk with a fixed rule table and recommends one route.
 > request after that can take up to a minute. The app shows a "Waking up the server…" message
 > while this happens.
 
-> **License:** all rights reserved. This code was written for a hiring assessment. You may only
-> view and run it to evaluate the author's application. Any other use (production, internal tools
-> or derivative work) requires the author's written permission. See [LICENSE](LICENSE).
+> **License:** all rights reserved. This code was written for a hiring assessment. Anyone may view
+> the code and use the live demo to evaluate the author's work (for example, as a portfolio piece).
+> Any other use (production, internal tools or derivative work) requires the author's written
+> permission. See [LICENSE](LICENSE).
 
 ## Screenshots
 

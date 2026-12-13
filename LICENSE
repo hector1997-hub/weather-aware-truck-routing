@@ -8,7 +8,9 @@ application. The Author retains all copyright and other intellectual property ri
 
 1. Permitted use. The organization that requested the assessment, and the people it designates
    to review the application, may view, download, build and run the Software solely to evaluate
-   the Author's skills for that hiring process.
+   the Author's skills for that hiring process. In addition, anyone may view the source code and
+   use the live demo to evaluate the Author's work, for example as part of a portfolio or a
+   hiring process. All other restrictions below still apply.
 
 2. Prohibited use. Without the Author's prior written permission, no one may:
    a) use the Software, in whole or in part, in any product, service, internal tool, pilot or
@@ -19,8 +21,10 @@ application. The Author retains all copyright and other intellectual property ri
    d) use it, or its design, logic or documentation, to train, guide or brief another developer,
       vendor or automated system to reproduce it.
 
-3. Duration. The evaluation permission ends when the hiring process ends, or earlier if the Author
-   revokes it in writing. When it ends, any copies must be deleted.
+3. Duration. The hiring organization's permission to download, build and run the Software ends
+   when the hiring process ends, or earlier if the Author revokes it in writing. When it ends, any
+   copies must be deleted. The permission to view the source code and use the live demo lasts
+   until the Author withdraws it.
 
 4. Commercial licensing. To use the Software beyond evaluation, contact the Author to agree on
    terms in writing.
