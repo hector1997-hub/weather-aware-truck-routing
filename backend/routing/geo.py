@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Sequence
+from itertools import pairwise
 
 LonLat = tuple[float, float]
 
@@ -21,7 +22,7 @@ def haversine_mi(a: LonLat, b: LonLat) -> float:
 def cumulative_miles(coords: Sequence[LonLat]) -> list[float]:
     """Cumulative haversine distance (miles) at every vertex; first element is 0."""
     totals = [0.0]
-    for prev, curr in zip(coords, coords[1:]):
+    for prev, curr in pairwise(coords):
         totals.append(totals[-1] + haversine_mi(prev, curr))
     return totals
 

@@ -1,3 +1,5 @@
+from itertools import pairwise
+
 import pytest
 
 from routing.corridor import corridor_grid, densify
@@ -18,7 +20,7 @@ def test_densify_splits_long_segments_and_keeps_ends() -> None:
     samples = densify(DALLAS_DENVER, step_km=10)
     assert samples[0] == DALLAS_DENVER[0]
     assert samples[-1] == DALLAS_DENVER[-1]
-    assert max(km(a, b) for a, b in zip(samples, samples[1:])) <= 10.5
+    assert max(km(a, b) for a, b in pairwise(samples)) <= 10.5
 
 
 def test_every_point_is_inside_the_corridor() -> None:

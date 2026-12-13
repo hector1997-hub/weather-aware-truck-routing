@@ -1,0 +1,9 @@
+line-length = 100
+target-version = "py312"
+
+[lint]
+# pycodestyle, pyflakes, isort, bugbear, pyupgrade, simplify, naming
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "N"]
+
+[lint.per-file-ignores]
+"routing/tests/*" = ["E501"]  # long parametrize tables read better on one line

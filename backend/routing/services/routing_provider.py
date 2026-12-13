@@ -336,4 +336,3 @@ def get_route_options(
             if not any(_are_similar(route, r) for r in routes):
                 routes.append(replace(route, source="detour"))
     return routes[:count]
-

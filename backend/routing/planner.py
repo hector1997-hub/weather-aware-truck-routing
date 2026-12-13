@@ -53,7 +53,7 @@ def plan_trip(
         rid: build_checkpoints(
             r.coordinates, request.interval_miles, request.departure, r.duration_s, r.vertex_times_s
         )
-        for rid, r in zip(route_ids, routes)
+        for rid, r in zip(route_ids, routes, strict=True)
     }
     assessed = _assess(checkpoints, request.load_lb, weather)
 
@@ -63,11 +63,11 @@ def plan_trip(
             ((a.checkpoint.segment_miles, a.risk.level) for a in assessed[rid]),
             route.duration_s,
         )
-        for rid, route in zip(route_ids, routes)
+        for rid, route in zip(route_ids, routes, strict=True)
     ]
     ranked = rank_routes(summaries)
     best = recommended_route_id(ranked)
-    routes_by_id = dict(zip(route_ids, routes))
+    routes_by_id = dict(zip(route_ids, routes, strict=True))
 
     # The heatmap is fetched separately (POST /api/heatmap/) so this response stays fast.
     grid, spacing_km = corridor_grid([r.coordinates for r in routes])
@@ -97,7 +97,7 @@ def _assess(
     flat = [(rid, cp) for rid, cps in checkpoints.items() for cp in cps]
     samples = weather.samples([WeatherQuery(cp.lat, cp.lon, cp.eta) for _, cp in flat])
     assessed: dict[str, list[AssessedCheckpoint]] = {rid: [] for rid in checkpoints}
-    for (rid, cp), sample in zip(flat, samples):
+    for (rid, cp), sample in zip(flat, samples, strict=True):
         risk = assess_checkpoint(
             sample.wind_mph, sample.rain_in_per_hr, sample.snow_in_per_hr, load_lb
         )
@@ -127,7 +127,9 @@ def _route_json(
         "summary": route.summary,
         "distance_miles": round(route.distance_m / METERS_PER_MILE, 1),
         "duration_s": round(route.duration_s),
-        "arrival_time": (request.departure + timedelta(seconds=round(route.duration_s))).isoformat(),
+        "arrival_time": (
+            request.departure + timedelta(seconds=round(route.duration_s))
+        ).isoformat(),
         "max_risk_level": summary.max_level.label,
         "average_risk": round(summary.average_risk, 3),
         "miles_by_level": {
@@ -163,4 +165,3 @@ def _checkpoint_json(item: AssessedCheckpoint) -> dict[str, Any]:
         "causes": list(risk.causes),
         "load_rule_applied": risk.load_rule_applied,
     }
-

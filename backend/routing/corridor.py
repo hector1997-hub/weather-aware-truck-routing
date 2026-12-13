@@ -8,6 +8,7 @@ only if they are within `radius_km` of some route. The spacing grows until the g
 import math
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
+from itertools import pairwise
 
 from routing.geo import LonLat, haversine_mi
 
@@ -29,7 +30,7 @@ def densify(coords: Sequence[LonLat], step_km: float) -> list[LonLat]:
     """A point every `step_km` along the polyline (by arc length), plus both ends."""
     samples = [coords[0]]
     to_next = step_km
-    for a, b in zip(coords, coords[1:]):
+    for a, b in pairwise(coords):
         length = _haversine_km(a, b)
         pos = 0.0
         while length - pos >= to_next:
@@ -56,7 +57,10 @@ class _RouteIndex:
             self.buckets[self._bucket(p)].append(p)
 
     def _bucket(self, p: LonLat) -> Bucket:
-        return (math.floor(p[0] * self.kx / self.cell_km), math.floor(p[1] * KM_PER_DEG_LAT / self.cell_km))
+        return (
+            math.floor(p[0] * self.kx / self.cell_km),
+            math.floor(p[1] * KM_PER_DEG_LAT / self.cell_km),
+        )
 
     def is_near(self, p: LonLat) -> bool:
         bx, by = self._bucket(p)
@@ -68,7 +72,9 @@ class _RouteIndex:
         )
 
 
-def _grid(west: float, south: float, east: float, north: float, spacing_km: float) -> Iterator[LonLat]:
+def _grid(
+    west: float, south: float, east: float, north: float, spacing_km: float
+) -> Iterator[LonLat]:
     dlat = spacing_km / KM_PER_DEG_LAT
     lat = south
     while lat <= north:
@@ -102,8 +108,10 @@ def corridor_grid(
     bounds = (min(lons) - pad_lon, min(lats) - pad_lat, max(lons) + pad_lon, max(lats) + pad_lat)
 
     # First guess: corridor area ~ 2r x longest route; then grow until the grid fits.
-    longest_km = max(sum(_haversine_km(a, b) for a, b in zip(r, r[1:])) for r in routes)
-    spacing = max(MIN_SPACING_KM, math.sqrt(2 * radius_km * max(longest_km, radius_km) / max_points))
+    longest_km = max(sum(_haversine_km(a, b) for a, b in pairwise(r)) for r in routes)
+    spacing = max(
+        MIN_SPACING_KM, math.sqrt(2 * radius_km * max(longest_km, radius_km) / max_points)
+    )
     while True:
         points = list(
             dict.fromkeys(
@@ -115,4 +123,3 @@ def corridor_grid(
         if len(points) <= max_points:
             return points, spacing
         spacing *= SPACING_GROWTH
-

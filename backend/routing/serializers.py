@@ -53,4 +53,6 @@ class PlanRequestSerializer(serializers.Serializer):
 
 
 class HeatmapRequestSerializer(serializers.Serializer):
-    plan_id = serializers.RegexField(r"^[0-9a-f]{32}$", error_messages={"invalid": "Invalid plan id."})
+    plan_id = serializers.RegexField(
+        r"^[0-9a-f]{32}$", error_messages={"invalid": "Invalid plan id."}
+    )

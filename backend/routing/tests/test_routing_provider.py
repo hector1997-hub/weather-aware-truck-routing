@@ -121,7 +121,12 @@ def ors_feature(distance: float = 50_000, duration: float = 3000) -> dict:
                 {
                     "steps": [
                         {"distance": 10_000, "duration": 600, "name": "I 30", "way_points": [0, 1]},
-                        {"distance": 40_000, "duration": 2400, "name": "I 30", "way_points": [1, 2]},
+                        {
+                            "distance": 40_000,
+                            "duration": 2400,
+                            "name": "I 30",
+                            "way_points": [1, 2],
+                        },
                     ]
                 }
             ],
@@ -163,7 +168,14 @@ def test_ors_retries_without_alternatives_when_rejected() -> None:
 
 
 def test_ors_geocode_and_not_found() -> None:
-    found = {"features": [{"geometry": {"coordinates": [-96.79, 32.77]}, "properties": {"label": "Dallas, TX, USA"}}]}
+    found = {
+        "features": [
+            {
+                "geometry": {"coordinates": [-96.79, 32.77]},
+                "properties": {"label": "Dallas, TX, USA"},
+            }
+        ]
+    }
     provider = OrsProvider("key", session=FakeSession(lambda *a: FakeResponse(found)))
     assert provider.resolve("Dallas, TX") == Location(32.77, -96.79, "Dallas, TX, USA")
 

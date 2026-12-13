@@ -21,7 +21,8 @@ from typing import Any
 
 import requests
 from django.conf import settings
-from django.core.cache import BaseCache, cache as default_cache
+from django.core.cache import BaseCache
+from django.core.cache import cache as default_cache
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 HOURLY_VARIABLES = ("wind_speed_10m", "rain", "showers", "snowfall")
@@ -86,12 +87,16 @@ class WeatherClient:
         """One sample per query, in the same order."""
         keys = [_cache_key(_location_key(q.lat, q.lon), nearest_hour(q.at)) for q in queries]
         found = self.cache.get_many(keys)
-        missing = {_location_key(q.lat, q.lon) for q, k in zip(queries, keys) if k not in found}
+        missing = {
+            _location_key(q.lat, q.lon)
+            for q, k in zip(queries, keys, strict=True)
+            if k not in found
+        }
         if missing:
             found.update(self._fetch_and_cache(sorted(missing)))
 
         samples = []
-        for query, key in zip(queries, keys):
+        for query, key in zip(queries, keys, strict=True):
             if key not in found:
                 raise WeatherError(
                     f"No forecast available for {query.at.isoformat()} "
@@ -130,12 +135,14 @@ class WeatherClient:
             series.append([samples[t] for t in expected])
         return series
 
-    def _fetch_and_cache(self, locations: Sequence[tuple[float, float]]) -> dict[str, WeatherSample]:
+    def _fetch_and_cache(
+        self, locations: Sequence[tuple[float, float]]
+    ) -> dict[str, WeatherSample]:
         entries: dict[str, WeatherSample] = {}
         window = {"timezone": "auto", "forecast_days": FORECAST_DAYS}
         for start in range(0, len(locations), LOCATIONS_PER_REQUEST):
             chunk = locations[start : start + LOCATIONS_PER_REQUEST]
-            for location, forecast in zip(chunk, self._request(chunk, window)):
+            for location, forecast in zip(chunk, self._request(chunk, window), strict=True):
                 for sample in self._parse_samples(forecast):
                     entries[_cache_key(location, sample.forecast_time)] = sample
         self.cache.set_many(entries, timeout=self.cache_seconds)
@@ -160,11 +167,15 @@ class WeatherClient:
         except requests.RequestException as exc:
             raise WeatherError(f"Open-Meteo request failed: {exc}") from exc
         if not response.ok:
-            raise WeatherError(f"Open-Meteo returned HTTP {response.status_code}: {response.text[:300]}")
+            raise WeatherError(
+                f"Open-Meteo returned HTTP {response.status_code}: {response.text[:300]}"
+            )
         data = response.json()
         forecasts = data if isinstance(data, list) else [data]  # single location -> object
         if len(forecasts) != len(locations):
-            raise WeatherError("Open-Meteo returned a different number of locations than requested.")
+            raise WeatherError(
+                "Open-Meteo returned a different number of locations than requested."
+            )
         return forecasts
 
     @staticmethod
@@ -177,9 +188,13 @@ class WeatherClient:
             showers = _convert(hourly["showers"][i], units["showers"], _TO_INCHES, "showers")
             samples.append(
                 WeatherSample(
-                    wind_mph=_convert(hourly["wind_speed_10m"][i], units["wind_speed_10m"], _TO_MPH, "wind"),
+                    wind_mph=_convert(
+                        hourly["wind_speed_10m"][i], units["wind_speed_10m"], _TO_MPH, "wind"
+                    ),
                     rain_in_per_hr=rain + showers,
-                    snow_in_per_hr=_convert(hourly["snowfall"][i], units["snowfall"], _TO_INCHES, "snowfall"),
+                    snow_in_per_hr=_convert(
+                        hourly["snowfall"][i], units["snowfall"], _TO_INCHES, "snowfall"
+                    ),
                     forecast_time=datetime.fromtimestamp(timestamp, tz=UTC),
                     timezone=timezone,
                 )

@@ -48,15 +48,23 @@ def _corridor_key(points: list[LonLat], start: datetime) -> str:
     return f"heatmap:{digest}:{int(start.timestamp())}"
 
 
-def _raw_series(corridor: Corridor, weather: WeatherClient, start: datetime) -> dict[str, list[list[float]]]:
+def _raw_series(
+    corridor: Corridor, weather: WeatherClient, start: datetime
+) -> dict[str, list[list[float]]]:
     """Unrounded wind/rain/snow as [hour][point], cached per corridor and start hour."""
     key = _corridor_key(corridor.points, start)
     raw = cache.get(key)
     if raw is None:
-        series = weather.hourly_series([(lat, lon) for lon, lat in corridor.points], start, HEATMAP_HOURS)
+        series = weather.hourly_series(
+            [(lat, lon) for lon, lat in corridor.points], start, HEATMAP_HOURS
+        )
         raw = {
             name: [[getattr(point[h], attr) for point in series] for h in range(HEATMAP_HOURS)]
-            for name, attr in (("wind", "wind_mph"), ("rain", "rain_in_per_hr"), ("snow", "snow_in_per_hr"))
+            for name, attr in (
+                ("wind", "wind_mph"),
+                ("rain", "rain_in_per_hr"),
+                ("snow", "snow_in_per_hr"),
+            )
         }
         cache.set(key, raw, settings.WEATHER_CACHE_SECONDS)
     return raw
@@ -69,8 +77,11 @@ def build_heatmap(
     raw = _raw_series(corridor, weather, start)
     # Risk from unrounded values so rounding for transport never changes a level.
     risk = [
-        [int(assess_checkpoint(w, r, s, corridor.load_lb).level) for w, r, s in zip(*hour)]
-        for hour in zip(raw["wind"], raw["rain"], raw["snow"])
+        [
+            int(assess_checkpoint(w, r, s, corridor.load_lb).level)
+            for w, r, s in zip(*hour, strict=True)
+        ]
+        for hour in zip(raw["wind"], raw["rain"], raw["snow"], strict=True)
     ]
     return {
         "plan_id": plan_id,

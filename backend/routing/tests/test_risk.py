@@ -21,8 +21,16 @@ L, M, H, S, N = (
 @pytest.mark.parametrize(
     ("mph", "expected"),
     [
-        (0, L), (24.9, L), (25, M), (34.9, M), (35, H), (44.9, H),
-        (45, S), (54.9, S), (55, N), (80, N),
+        (0, L),
+        (24.9, L),
+        (25, M),
+        (34.9, M),
+        (35, H),
+        (44.9, H),
+        (45, S),
+        (54.9, S),
+        (55, N),
+        (80, N),
     ],
 )
 def test_wind_boundaries(mph: float, expected: RiskLevel) -> None:
@@ -32,8 +40,16 @@ def test_wind_boundaries(mph: float, expected: RiskLevel) -> None:
 @pytest.mark.parametrize(
     ("inches", "expected"),
     [
-        (0, L), (0.09, L), (0.10, M), (0.24, M), (0.25, H), (0.49, H),
-        (0.50, S), (0.99, S), (1.00, S), (1.01, N),
+        (0, L),
+        (0.09, L),
+        (0.10, M),
+        (0.24, M),
+        (0.25, H),
+        (0.49, H),
+        (0.50, S),
+        (0.99, S),
+        (1.00, S),
+        (1.01, N),
     ],
 )
 def test_rain_boundaries(inches: float, expected: RiskLevel) -> None:
@@ -43,8 +59,16 @@ def test_rain_boundaries(inches: float, expected: RiskLevel) -> None:
 @pytest.mark.parametrize(
     ("inches", "expected"),
     [
-        (0, L), (0.49, L), (0.5, M), (0.99, M), (1.0, H), (1.99, H),
-        (2.0, S), (2.99, S), (3.0, S), (3.01, N),
+        (0, L),
+        (0.49, L),
+        (0.5, M),
+        (0.99, M),
+        (1.0, H),
+        (1.99, H),
+        (2.0, S),
+        (2.99, S),
+        (3.0, S),
+        (3.01, N),
     ],
 )
 def test_snow_boundaries(inches: float, expected: RiskLevel) -> None:
