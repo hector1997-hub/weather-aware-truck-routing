@@ -180,6 +180,7 @@ export function RouteMap({ plan, activeRouteId, onSelectRoute }: Props) {
           <WeatherHeatmap
             key={plan.plan_id}
             planId={plan.plan_id}
+            weather={plan.heatmap_weather}
             departureIso={plan.departure_time}
             truckRoute={routes.find((r) => r.id === focusId) ?? null}
           />

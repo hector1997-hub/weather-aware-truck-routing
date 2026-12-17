@@ -16,7 +16,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
 import { fetchHeatmap } from "../api/client";
-import type { RouteOption } from "../api/types";
+import type { HeatmapWeather, RouteOption } from "../api/types";
 import {
   HEAT_COLOR_STOPS,
   HEAT_VARIABLE_ORDER,
@@ -72,14 +72,15 @@ const Legend = memo(function Legend({ variable }: { variable: HeatVariable }) {
 
 interface Props {
   planId: string;
+  weather?: HeatmapWeather; // Open-Meteo URLs the browser downloads
   departureIso: string;
   truckRoute: RouteOption | null; // route whose truck position/time window is shown
 }
 
-export function WeatherHeatmap({ planId, departureIso, truckRoute }: Props) {
+export function WeatherHeatmap({ planId, weather, departureIso, truckRoute }: Props) {
   const query = useQuery({
     queryKey: ["heatmap", planId],
-    queryFn: () => fetchHeatmap(planId),
+    queryFn: () => fetchHeatmap(planId, weather),
     staleTime: Infinity, // loaded once per search; the slider never refetches
     retry: 1,
   });

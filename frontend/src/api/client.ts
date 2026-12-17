@@ -1,4 +1,5 @@
-import type { HeatmapResponse, PlanRequest, PlanResponse } from "./types";
+import { fetchForecasts, OpenMeteoError } from "./openMeteo";
+import type { HeatmapResponse, HeatmapWeather, PlanRequest, PlanResponse, PrepareResponse } from "./types";
 
 export const API_URL = (import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
 
@@ -71,10 +72,32 @@ export async function checkHealth(): Promise<true> {
   return true;
 }
 
-export function planTrip(request: PlanRequest): Promise<PlanResponse> {
-  return postJson<PlanResponse>("/api/plan/", request);
+/**
+ * Plan a trip, downloading the weather in the browser (see openMeteo.ts):
+ * prepare (routes + Open-Meteo URLs) -> Open-Meteo -> assess (risk + ranking).
+ * If this browser can't get the forecasts, the backend fetches them instead (POST /api/plan/).
+ */
+export async function planTrip(request: PlanRequest): Promise<PlanResponse> {
+  const prepared = await postJson<PrepareResponse>("/api/plan/prepare/", request);
+  let forecasts;
+  try {
+    forecasts = await fetchForecasts(prepared.weather_requests);
+  } catch (err) {
+    if (err instanceof OpenMeteoError) return postJson<PlanResponse>("/api/plan/", request);
+    throw err;
+  }
+  return postJson<PlanResponse>("/api/plan/assess/", { plan_id: prepared.plan_id, forecasts });
 }
 
-export function fetchHeatmap(planId: string): Promise<HeatmapResponse> {
+/** Heatmap from forecasts downloaded in the browser, or fetched by the backend as a fallback. */
+export async function fetchHeatmap(planId: string, weather?: HeatmapWeather): Promise<HeatmapResponse> {
+  if (weather) {
+    try {
+      const forecasts = await fetchForecasts(weather.requests);
+      return await postJson<HeatmapResponse>("/api/heatmap/", { plan_id: planId, forecasts });
+    } catch (err) {
+      if (!(err instanceof OpenMeteoError)) throw err;
+    }
+  }
   return postJson<HeatmapResponse>("/api/heatmap/", { plan_id: planId });
 }

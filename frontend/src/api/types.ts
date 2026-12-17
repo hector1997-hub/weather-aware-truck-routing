@@ -1,4 +1,4 @@
-// Mirrors the JSON returned by POST /api/plan/ (see backend/routing/planner.py).
+// Mirrors the JSON returned by the backend (see backend/routing/planner.py and heatmap.py).
 
 export type RiskLevel = "Low" | "Moderate" | "High" | "Severe" | "No Travel";
 export type RouteStatus = "Recommended" | "Alternative" | "Not recommended";
@@ -53,6 +53,18 @@ export interface RouteOption {
   checkpoints: Checkpoint[];
 }
 
+/** Where the browser downloads the heatmap forecasts (hour 0 is fixed when planning). */
+export interface HeatmapWeather {
+  start_time: string;
+  requests: string[]; // Open-Meteo URLs
+}
+
+/** POST /api/plan/prepare/: the trip is stored; the browser downloads these forecasts. */
+export interface PrepareResponse {
+  plan_id: string;
+  weather_requests: string[]; // Open-Meteo URLs
+}
+
 export interface PlanResponse {
   plan_id: string; // pass to POST /api/heatmap/
   origin: PlaceResult;
@@ -64,6 +76,7 @@ export interface PlanResponse {
   recommended_route_id: string | null;
   recommendation_reason: string | null;
   routes: RouteOption[];
+  heatmap_weather?: HeatmapWeather;
 }
 
 /** POST /api/heatmap/: values are indexed [hour][point]; hour 0 = start_time. */
