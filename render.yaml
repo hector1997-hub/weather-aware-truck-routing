@@ -1,7 +1,11 @@
 # Render Blueprint: New > Blueprint, pick this repo. Creates the Django API on the free plan.
 services:
   - type: web
-    name: weather-aware-truck-routing-api
+    # Region is fixed when a service is created, so a region change needs a new service name.
+    # Ohio, not the default Oregon: free services share outbound IPs, and Open-Meteo's free quota
+    # is per IP, so a busy shared IP can return HTTP 429 (see README "Known limitations").
+    name: weather-aware-truck-routing-api-ohio
+    region: ohio
     runtime: python
     plan: free
     rootDir: backend
@@ -19,8 +23,8 @@ services:
         generateValue: true
       - key: DJANGO_ALLOWED_HOSTS
         value: .onrender.com
-      - key: CORS_ALLOWED_ORIGINS
-        sync: false # your Vercel URL, e.g. https://weather-aware-truck-routing.vercel.app
+      - key: CORS_ALLOWED_ORIGINS # the Vercel frontend; comma-separate to add more origins
+        value: https://weather-aware-truck-routing-gamma-ruddy.vercel.app
       - key: ORS_API_KEY
         sync: false # free key from openrouteservice.org (truck routing + geocoding)
       - key: NOMINATIM_USER_AGENT
