@@ -69,19 +69,26 @@ flowchart LR
         UI["React app<br/>form, route cards, map"]
     end
     subgraph Render["Render (Django REST API)"]
-        Plan["POST /api/plan/"]
+        Plan["POST /api/plan/prepare/<br/>POST /api/plan/assess/"]
         Heat["POST /api/heatmap/"]
-        Cache[("In-memory cache<br/>forecasts + plan corridors")]
+        Cache[("In-memory cache<br/>prepared trips + corridors")]
     end
-    UI -- "trip details" --> Plan
-    UI -- "plan_id" --> Heat
+    UI -- "trip details, then relayed forecasts" --> Plan
+    UI -- "plan_id + relayed forecasts" --> Heat
     UI -- "map tiles" --> OFM["OpenFreeMap"]
+    UI -- "forecasts (URLs built by the API)" --> OM["Open-Meteo"]
     Plan -- "geocode + routes" --> Routing["OpenRouteService (truck profile)<br/>or OSRM + Nominatim"]
-    Plan -- "forecast per checkpoint" --> OM["Open-Meteo"]
-    Heat -- "0-48 h forecast for the corridor" --> OM
     Plan <--> Cache
     Heat <--> Cache
+    Plan -. "fallback: server fetches the forecast" .-> OM
 ```
+
+**Why the browser downloads the weather.** Open-Meteo's free quota is counted per IP address,
+and free hosting shares outbound IPs between many apps. On Render, other apps used up the shared
+IP's daily quota, so the API got HTTP 429. Now the API builds the exact Open-Meteo URLs, the
+browser downloads them with the user's own IP, and sends the data back. The browser is only a
+messenger: unit checks, risk and ranking all stay in the backend. If the browser can't reach
+Open-Meteo, the frontend falls back to `POST /api/plan/`, where the server fetches the weather.
 
 Backend modules (`backend/routing/`):
 
@@ -91,13 +98,13 @@ Backend modules (`backend/routing/`):
 | `checkpoints.py` | Places checkpoints every N miles and estimates the arrival time at each one. |
 | `recommend.py` | Per-route summary (miles per level, average risk) and ranking. |
 | `services/routing_provider.py` | Geocoding and routes from ORS or OSRM, plus detour routes when fewer than 3 come back. |
-| `services/weather.py` | Open-Meteo client: batched multi-location requests, unit checks, cache. |
-| `planner.py` | Glues the steps together for `/api/plan/`. |
+| `services/weather.py` | Open-Meteo client: batched multi-location requests, unit checks, cache. Also builds the URLs the browser downloads and validates the forecasts it relays. |
+| `planner.py` | Glues the steps together: `prepare_trip` (routes, checkpoints, ETAs) and `finish_trip` (weather, risk, ranking), used by both the browser and the server mode. |
 | `corridor.py`, `heatmap.py` | Grid of points around the routes, and the 0-48 h forecast for it. |
 | `views.py`, `serializers.py` | HTTP endpoints, input validation and error mapping. |
 
 Frontend (`frontend/src/`): `api/` (types that mirror the backend JSON, fetch helpers, error
-messages), `lib/` (pure, unit-tested helpers: validation, formatting, GeoJSON builders, heatmap
+messages, `openMeteo.ts` for the browser weather download), `lib/` (pure, unit-tested helpers: validation, formatting, GeoJSON builders, heatmap
 weights), `components/` (form, route cards, map, heatmap panel), `hooks/` (server wake-up check).
 
 ### Data flow
@@ -109,16 +116,18 @@ sequenceDiagram
     participant R as Routing provider
     participant W as Open-Meteo
     B->>A: GET /api/health/ (on page load, wakes the server)
-    B->>A: POST /api/plan/ {origin, destination, departure, load, interval}
+    B->>A: POST /api/plan/prepare/ {origin, destination, departure, load, interval}
     A->>R: geocode origin and destination
     A->>R: route(s), with detours until there are 3
     A->>A: checkpoints every N miles + ETA at each one
-    A->>W: one batched request for all checkpoints (cached per location and hour)
-    A->>A: risk per checkpoint, route summaries, ranking
-    A->>A: build a corridor grid, store it under plan_id
-    A-->>B: routes, checkpoints, recommendation, plan_id
-    B->>A: POST /api/heatmap/ {plan_id}
-    A->>W: hours 0-48 for up to 300 corridor points (parallel batches)
+    A->>A: store the trip and a corridor grid under plan_id
+    A-->>B: plan_id + Open-Meteo URLs for the checkpoints
+    B->>W: download those URLs (user's own IP and quota)
+    B->>A: POST /api/plan/assess/ {plan_id, forecasts}
+    A->>A: check the data, risk per checkpoint, summaries, ranking
+    A-->>B: routes, checkpoints, recommendation, heatmap URLs
+    B->>W: download hours 0-48 for up to 300 corridor points
+    B->>A: POST /api/heatmap/ {plan_id, forecasts}
     A-->>B: wind / rain / snow / risk per hour and point (gzip)
 ```
 
@@ -164,12 +173,12 @@ The tests never call real services. External HTTP is blocked in the test setup a
 
 ```bash
 cd backend
-pytest                 # 126 tests: rules, checkpoints, ranking, providers, weather, API
+pytest                 # 139 tests: rules, checkpoints, ranking, providers, weather, API
 ruff check .           # lint
 ruff format --check .  # formatting
 
 cd frontend
-npm test               # 35 Vitest unit tests
+npm test               # 44 Vitest unit tests
 npm run lint           # ESLint
 npm run typecheck      # TypeScript
 npm run build          # production build
@@ -268,9 +277,17 @@ explains the first rule that separated it from the runner-up, for example
   every response and converts if needed. Unknown units raise an error instead of giving a wrong
   risk. (Checked against the live API on 2026-12-13: snowfall comes back in inches when inches
   are requested.)
-- Departures can be up to 48 h ahead, but the app fetches 7 forecast days, so the last checkpoints
-  of a long trip still get a forecast.
-- Forecasts are cached for 30 minutes per location (rounded to about 1 km) and hour.
+- **Who downloads the forecast:** the browser, from URLs the API builds (see Architecture). The
+  API checks that the relayed data matches what it asked for: the number and order of locations,
+  coordinates within 0.25° (Open-Meteo answers with its grid cell), every needed hour, known
+  units and well-formed arrays. Anything else is rejected with HTTP 400. Relayed data only
+  affects that user's own result and is never stored in the shared cache.
+- The browser asks only for the hours the trip needs: from the previous hour up to the last
+  checkpoint's arrival hour plus 2 hours (`forecast_hours`, `past_hours=1`). This works across
+  timezones, so each checkpoint still gets its local timezone.
+- In server mode (`POST /api/plan/` and the fallback), the API fetches 7 forecast days, so long
+  trips still get a forecast, and caches them for 30 minutes per location (rounded to about
+  1 km) and hour.
 
 **Ranking**
 - Values are rounded before they are compared (miles to 0.01, average risk to 4 decimals), so tiny
@@ -293,19 +310,22 @@ explains the first rule that separated it from the runner-up, for example
 **Heatmap**
 - It covers points within 40 km of any route, on an even grid of at most 300 points. Spacing
   starts at 8 km and grows until the grid fits (Dallas → Denver: about 280 points, 27 km apart).
-- Hour 0 is the current UTC hour, and hours run 0 to 48.
+- Hour 0 is the UTC hour when the trip was planned, and hours run 0 to 48. Hour 0 is fixed then,
+  so it can't shift if the clock ticks over before the heatmap loads.
 - Heatmap risk uses **the same cargo weight** as the trip, so a color means the same on the
   heatmap and on a checkpoint: the risk *this* truck would face there at that hour.
 - A plan's corridor is kept for 1 hour. After that the heatmap asks you to plan the trip again.
 
 ## Performance notes
 
-- **Two requests instead of one.** `/api/plan/` returns the routes as soon as they are ready and
-  saves the heatmap grid under a `plan_id`. The frontend then fetches the heatmap, so the routes
-  never wait for ~300 extra forecasts and the browser never re-sends route geometry.
-- **Batched weather calls.** All checkpoints of all routes go into one multi-location Open-Meteo
-  request (50 locations per request). The heatmap uses batches of 100 points sent 4 at a time:
-  about 1.2 s for 300 points. Results are cached.
+- **Routes first, heatmap after.** The plan response comes back as soon as the checkpoints are
+  rated, and the heatmap grid stays on the server under a `plan_id`. The frontend loads the
+  heatmap afterwards, so the routes never wait for ~300 extra forecasts and the browser never
+  re-sends route geometry.
+- **Batched weather calls.** Open-Meteo accepts many locations per request: checkpoints go in
+  batches of 50 and the heatmap in batches of 100, downloaded in parallel. The browser then
+  uploads only what the API needs. Measured for Dallas → Denver: about 56 KB for the checkpoints
+  and 350 KB for the heatmap.
 - **Small payloads.** Responses are gzip-compressed: the heatmap goes from about 200 KB to 21 KB.
 - **Smooth slider.** The map data is loaded once per search, with every hour and variable stored
   in each point. Moving the slider only changes which value the heatmap layer reads: no new data,
@@ -316,6 +336,18 @@ explains the first rule that separated it from the runner-up, for example
 ## API reference
 
 `GET /api/health/` → `{"status": "ok"}`. Used by Render's health check and the frontend's wake-up ping.
+
+**Browser mode (what the frontend uses)**
+
+1. `POST /api/plan/prepare/` with the same body as `/api/plan/` below. Returns
+   `{"plan_id": "...", "weather_requests": ["https://api.open-meteo.com/v1/forecast?...", ...]}`.
+2. The client downloads every URL and joins the locations, in order, into one list.
+3. `POST /api/plan/assess/` with `{"plan_id": "...", "forecasts": [...]}`. Returns the same JSON as
+   `/api/plan/`. 400 if the forecasts don't match the request, 404 if the plan expired (1 hour).
+4. For the heatmap, download `heatmap_weather.requests` from the plan and send
+   `{"plan_id": "...", "forecasts": [...]}` to `POST /api/heatmap/`.
+
+**Server mode:** the API fetches the weather itself. Handy for `curl`, and the frontend's fallback.
 
 `POST /api/plan/`
 
@@ -349,6 +381,7 @@ Response (shortened):
   "provider": "ors",                        // or "osrm"
   "recommended_route_id": "route-2",        // null if every route has a No Travel stretch
   "recommendation_reason": "Fewest Severe miles (0 vs 50 mi).",
+  "heatmap_weather": {"start_time": "...", "requests": ["https://api.open-meteo.com/..."]},
   "routes": [                               // sorted by rank
     {
       "id": "route-2", "rank": 1, "recommended": true, "not_recommended": false,
@@ -373,7 +406,8 @@ Response (shortened):
 }
 ```
 
-`POST /api/heatmap/` with `{"plan_id": "..."}`:
+`POST /api/heatmap/` with `{"plan_id": "..."}` (server fetches the weather) or
+`{"plan_id": "...", "forecasts": [...]}` (relayed by the browser):
 
 ```jsonc
 {
@@ -386,7 +420,8 @@ Response (shortened):
 }
 ```
 
-It returns 404 if the plan expired, 400 for a malformed id and 502 if Open-Meteo fails.
+It returns 404 if the plan expired, 400 for a malformed id or relayed data that doesn't match,
+and 502 if Open-Meteo fails in server mode.
 
 ## Deployment
 
@@ -441,16 +476,16 @@ deployments call the API, set `CORS_ALLOWED_ORIGIN_REGEXES` on Render, for examp
 - **In-memory state.** Plans and cached forecasts live in one process. They are lost when the free
   server sleeps or restarts (the heatmap then asks you to plan again), and the API can't run more
   than one worker or instance.
-- **Free quotas.** Open-Meteo allows 10,000 location-calls a day. A search uses ~300 for the
-  heatmap plus the checkpoints, so about 25 uncached searches a day. ORS and the OSRM demo also
-  have daily and per-minute limits.
-- **Shared IPs on free hosting can hit Open-Meteo's limit.** Open-Meteo counts its free quota per
-  IP address, and Render's free services share outbound IPs with many other apps. When other
-  apps on the same IP use up the day's quota, Open-Meteo answers HTTP 429 and the app shows
-  "The routing or weather service is not responding right now" with Open-Meteo's message. It
-  never happens locally, because your machine has its own IP. The first deployment (Render's
-  Oregon region) hit this, so the API now runs in the Ohio region. The lasting fixes are an
-  Open-Meteo API key (paid) or a host with a dedicated outbound IP.
+- **Free quotas.** Open-Meteo allows 10,000 location-calls a day **per IP**. A search uses about
+  300 for the heatmap plus the checkpoints, so each user (each network) gets about 25 searches a
+  day. ORS and the OSRM demo also have daily and per-minute limits.
+- **Shared hosting IPs.** Render's free services share outbound IPs with many other apps, and
+  those apps used up Open-Meteo's daily quota for the shared IP (HTTP 429), first in the Oregon
+  region and then in Ohio. That is why the browser downloads the weather now. The server-mode
+  fallback can still hit the 429; a paid Open-Meteo key would fix that. Nominatim (geocoding
+  without an ORS key) also limits by IP, so set `ORS_API_KEY` in production.
+- **Bigger uploads in browser mode.** The heatmap sends about 350 KB from the browser to the
+  API. Compressing the upload would cut that if it ever matters on slow mobile networks.
 - **Cold starts.** The first request after a quiet period can take up to a minute on Render's free plan.
 - **No accounts or API rate limiting.** Fine for a demo, not for public production use.
 - **Small screens:** the heatmap panel takes a large part of the short map.

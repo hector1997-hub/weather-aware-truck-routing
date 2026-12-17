@@ -12,13 +12,19 @@ The full brief is in `promt.md` (untracked; the user's file, don't commit or edi
   - `routing/recommend.py`: per-route summary and ranking.
   - `routing/services/routing_provider.py`: `RoutingProvider` (ORS hgv / OSRM+Nominatim) and
     detour alternatives when fewer than 3 routes come back.
-  - `routing/services/weather.py`: Open-Meteo multi-location client with per-hour cache.
-  - `routing/planner.py`: orchestration. `routing/views.py`: `GET /api/health/`, `POST /api/plan/`,
-    `POST /api/heatmap/`.
+  - `routing/services/weather.py`: Open-Meteo multi-location client with per-hour cache, plus the
+    browser relay: builds the URLs the browser downloads and validates relayed forecasts.
+  - `routing/planner.py`: `prepare_trip` + `finish_trip`. Browser mode (`prepare_for_browser`,
+    `assess_relayed`) is what the frontend uses; server mode (`plan_trip`) is the fallback.
+  - `routing/views.py`: `GET /api/health/`, `POST /api/plan/` (server mode),
+    `POST /api/plan/prepare/` + `POST /api/plan/assess/` (browser mode), `POST /api/heatmap/`
+    (optional relayed `forecasts`).
+  - Why the relay: Open-Meteo's free quota is per IP and Render's free IPs are shared (HTTP 429).
   - `routing/corridor.py`: grid of points within 40 km of the routes (≤ 300).
   - `routing/heatmap.py`: corridor stored per `plan_id` (cache) + 0-48 h series and risk arrays.
 - `frontend/`: React 19 + Vite + TS, react-map-gl/maplibre, MUI, TanStack Query.
-  - `src/api/`: types mirroring the backend JSON, `planTrip` + `toApiError` (DRF errors -> UI).
+  - `src/api/`: types mirroring the backend JSON, `planTrip` + `toApiError` (DRF errors -> UI),
+    `openMeteo.ts` (browser downloads the forecasts; falls back to server mode on failure).
   - `src/lib/`: pure, unit-tested helpers (validation, formatting, GeoJSON builders, colors).
   - `src/components/`: `PlanForm`, `RouteCard` + `RiskBar`, `RouteMap` (GeoJSON layers, no DOM
     markers per point), `RiskLegend`, `WeatherHeatmap` (heatmap layer + slider panel; slider only
