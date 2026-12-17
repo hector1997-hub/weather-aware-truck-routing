@@ -5,9 +5,10 @@ origin, a destination, a departure time and the cargo weight. The app finds 3 ro
 the weather forecast **at the time the truck will actually reach each point of the route**, rates
 the risk with a fixed rule table and recommends one route.
 
-- **Live app:** TODO: add the Vercel URL here
+- **Live app:** https://weather-aware-truck-routing-99s4.vercel.app
 - **Video walkthrough:** TODO: add the Loom URL here
-- **API:** TODO: add the Render URL here (try `GET /api/health/`)
+- **API:** https://weather-aware-truck-routing-api-ohio.onrender.com (health check:
+  [`/api/health/`](https://weather-aware-truck-routing-api-ohio.onrender.com/api/health/))
 
 > The backend runs on Render's free plan, which sleeps after about 15 idle minutes. The first
 > request after that can take up to a minute. The app shows a "Waking up the server…" message
