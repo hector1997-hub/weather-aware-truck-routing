@@ -1,13 +1,23 @@
-"""Orchestrates a trip plan: geocode -> routes -> checkpoints -> weather -> risk -> ranking."""
+"""Orchestrates a trip plan: geocode -> routes -> checkpoints -> weather -> risk -> ranking.
 
+Two ways to get the weather, with the same result:
+- server: `plan_trip` (POST /api/plan/) fetches it from Open-Meteo itself;
+- browser: `prepare_for_browser` (POST /api/plan/prepare/) stores the prepared trip and returns
+  Open-Meteo URLs; the browser downloads them and `assess_relayed` (POST /api/plan/assess/)
+  finishes the plan. This avoids Open-Meteo's per-IP limit on shared hosting IPs.
+"""
+
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from django.core.cache import cache
 
 from routing.checkpoints import Checkpoint, build_checkpoints
 from routing.corridor import corridor_grid
 from routing.geo import METERS_PER_MILE
-from routing.heatmap import Corridor, save_corridor
+from routing.heatmap import PLAN_CACHE_SECONDS, Corridor, heatmap_weather, save_corridor
 from routing.recommend import (
     RouteSummary,
     rank_routes,
@@ -22,7 +32,13 @@ from routing.services.routing_provider import (
     RoutingProvider,
     get_route_options,
 )
-from routing.services.weather import WeatherClient, WeatherQuery, WeatherSample
+from routing.services.weather import (
+    WeatherClient,
+    WeatherQuery,
+    WeatherSample,
+    checkpoint_request_urls,
+    samples_from_relayed,
+)
 
 
 @dataclass(frozen=True)
@@ -41,61 +57,123 @@ class AssessedCheckpoint:
     risk: CheckpointRisk
 
 
-def plan_trip(
-    request: PlanRequest, provider: RoutingProvider, weather: WeatherClient
-) -> dict[str, Any]:
+@dataclass(frozen=True)
+class PreparedTrip:
+    """Everything a plan needs except the weather."""
+
+    request: PlanRequest
+    provider_name: str
+    origin: Location
+    destination: Location
+    routes: dict[str, ProviderRoute]  # route id -> route, in provider order
+    checkpoints: dict[str, list[Checkpoint]]
+    corridor: Corridor
+
+
+def prepare_trip(
+    request: PlanRequest, provider: RoutingProvider, now: datetime | None = None
+) -> PreparedTrip:
     origin = provider.resolve(request.origin)
     destination = provider.resolve(request.destination)
-    routes = get_route_options(provider, origin, destination)
-    route_ids = [f"route-{i}" for i in range(1, len(routes) + 1)]
-
+    found = get_route_options(provider, origin, destination)
+    routes = {f"route-{i}": route for i, route in enumerate(found, start=1)}
     checkpoints = {
         rid: build_checkpoints(
             r.coordinates, request.interval_miles, request.departure, r.duration_s, r.vertex_times_s
         )
-        for rid, r in zip(route_ids, routes, strict=True)
+        for rid, r in routes.items()
     }
-    assessed = _assess(checkpoints, request.load_lb, weather)
+    grid, spacing_km = corridor_grid([r.coordinates for r in routes.values()])
+    corridor = Corridor(
+        points=grid,
+        spacing_km=spacing_km,
+        load_lb=request.load_lb,
+        start=(now or datetime.now(UTC)).astimezone(UTC),
+    )
+    return PreparedTrip(request, provider.name, origin, destination, routes, checkpoints, corridor)
 
+
+def weather_queries(trip: PreparedTrip) -> list[WeatherQuery]:
+    """One query per checkpoint, route by route (the order `finish_trip` expects)."""
+    return [WeatherQuery(cp.lat, cp.lon, cp.eta) for cps in trip.checkpoints.values() for cp in cps]
+
+
+def finish_trip(
+    plan_id: str, trip: PreparedTrip, samples: Sequence[WeatherSample]
+) -> dict[str, Any]:
+    """Risk, ranking and the response JSON, given one weather sample per checkpoint."""
+    assessed = _assess(trip.checkpoints, samples, trip.request.load_lb)
     summaries = [
         summarize_route(
             rid,
             ((a.checkpoint.segment_miles, a.risk.level) for a in assessed[rid]),
             route.duration_s,
         )
-        for rid, route in zip(route_ids, routes, strict=True)
+        for rid, route in trip.routes.items()
     ]
     ranked = rank_routes(summaries)
     best = recommended_route_id(ranked)
-    routes_by_id = dict(zip(route_ids, routes, strict=True))
-
-    # The heatmap is fetched separately (POST /api/heatmap/) so this response stays fast.
-    grid, spacing_km = corridor_grid([r.coordinates for r in routes])
-    plan_id = save_corridor(Corridor(points=grid, spacing_km=spacing_km, load_lb=request.load_lb))
-
+    request = trip.request
     return {
         "plan_id": plan_id,
-        "origin": _location_json(origin),
-        "destination": _location_json(destination),
+        "origin": _location_json(trip.origin),
+        "destination": _location_json(trip.destination),
         "departure_time": request.departure.isoformat(),
         "load_weight_lb": request.load_lb,
         "interval_miles": request.interval_miles,
-        "provider": provider.name,
+        "provider": trip.provider_name,
         "recommended_route_id": best,
         "recommendation_reason": recommendation_reason(ranked),
         "routes": [
-            _route_json(s, rank, best, routes_by_id[s.route_id], assessed[s.route_id], request)
+            _route_json(s, rank, best, trip.routes[s.route_id], assessed[s.route_id], request)
             for rank, s in enumerate(ranked, start=1)
         ],
+        # The heatmap is fetched separately (POST /api/heatmap/) so this response stays fast.
+        "heatmap_weather": heatmap_weather(trip.corridor),
     }
 
 
+def plan_trip(
+    request: PlanRequest, provider: RoutingProvider, weather: WeatherClient
+) -> dict[str, Any]:
+    """Server mode: the backend fetches the weather itself."""
+    trip = prepare_trip(request, provider)
+    plan_id = save_corridor(trip.corridor)
+    return finish_trip(plan_id, trip, weather.samples(weather_queries(trip)))
+
+
+def prepare_for_browser(
+    request: PlanRequest, provider: RoutingProvider, now: datetime | None = None
+) -> dict[str, Any]:
+    """Browser mode, step 1: store the trip and return the Open-Meteo URLs to download."""
+    trip = prepare_trip(request, provider, now)
+    plan_id = save_corridor(trip.corridor)
+    cache.set(_trip_key(plan_id), trip, PLAN_CACHE_SECONDS)
+    return {
+        "plan_id": plan_id,
+        "weather_requests": checkpoint_request_urls(
+            weather_queries(trip), trip.corridor.start or datetime.now(UTC)
+        ),
+    }
+
+
+def load_prepared(plan_id: str) -> PreparedTrip | None:
+    return cache.get(_trip_key(plan_id))
+
+
+def assess_relayed(plan_id: str, trip: PreparedTrip, forecasts: Sequence[Any]) -> dict[str, Any]:
+    """Browser mode, step 2: finish the plan with the forecasts the browser downloaded."""
+    return finish_trip(plan_id, trip, samples_from_relayed(weather_queries(trip), forecasts))
+
+
+def _trip_key(plan_id: str) -> str:
+    return f"trip:{plan_id}"
+
+
 def _assess(
-    checkpoints: dict[str, list[Checkpoint]], load_lb: float, weather: WeatherClient
+    checkpoints: dict[str, list[Checkpoint]], samples: Sequence[WeatherSample], load_lb: float
 ) -> dict[str, list[AssessedCheckpoint]]:
-    """Fetch weather for every checkpoint of every route in one batched call."""
     flat = [(rid, cp) for rid, cps in checkpoints.items() for cp in cps]
-    samples = weather.samples([WeatherQuery(cp.lat, cp.lon, cp.eta) for _, cp in flat])
     assessed: dict[str, list[AssessedCheckpoint]] = {rid: [] for rid in checkpoints}
     for (rid, cp), sample in zip(flat, samples, strict=True):
         risk = assess_checkpoint(

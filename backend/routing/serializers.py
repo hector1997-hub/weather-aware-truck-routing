@@ -5,6 +5,7 @@ from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
 FORECAST_WINDOW = timedelta(hours=48)
+MAX_RELAYED_FORECASTS = 400  # heatmap corridor (<= 300 points) or checkpoints, with headroom
 PAST_TOLERANCE = timedelta(minutes=15)  # allow "now" sent a few minutes late
 INTERVAL_CHOICES = (10, 25, 50)
 
@@ -52,7 +53,25 @@ class PlanRequestSerializer(serializers.Serializer):
         return attrs
 
 
-class HeatmapRequestSerializer(serializers.Serializer):
-    plan_id = serializers.RegexField(
-        r"^[0-9a-f]{32}$", error_messages={"invalid": "Invalid plan id."}
+def plan_id_field() -> serializers.RegexField:
+    return serializers.RegexField(r"^[0-9a-f]{32}$", error_messages={"invalid": "Invalid plan id."})
+
+
+def forecasts_field(required: bool) -> serializers.ListField:
+    """Open-Meteo location objects as the browser downloaded them (validated in weather.py)."""
+    return serializers.ListField(
+        child=serializers.DictField(),
+        max_length=MAX_RELAYED_FORECASTS,
+        required=required,
+        allow_empty=False,
     )
+
+
+class AssessRequestSerializer(serializers.Serializer):
+    plan_id = plan_id_field()
+    forecasts = forecasts_field(required=True)
+
+
+class HeatmapRequestSerializer(serializers.Serializer):
+    plan_id = plan_id_field()
+    forecasts = forecasts_field(required=False)  # omitted: the server fetches the weather
