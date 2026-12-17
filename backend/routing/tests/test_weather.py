@@ -4,7 +4,14 @@ from urllib.parse import parse_qs
 import pytest
 from django.core.cache import cache
 
-from routing.services.weather import WeatherClient, WeatherError, WeatherQuery, nearest_hour
+from routing.services.weather import (
+    WeatherClient,
+    WeatherError,
+    WeatherQuery,
+    checkpoint_request_urls,
+    nearest_hour,
+    series_request_urls,
+)
 from routing.tests.conftest import FakeResponse, FakeSession
 
 T0 = datetime(2026, 12, 14, 8, 0, tzinfo=UTC)
@@ -147,3 +154,34 @@ def test_hourly_series_rejects_missing_hours() -> None:
     session = FakeSession(lambda *a: FakeResponse(forecast(hours=2)))
     with pytest.raises(WeatherError, match="incomplete"):
         WeatherClient(session=session).hourly_series([(30.0, -100.0)], T0, 5)
+
+
+def url_params(url: str) -> dict[str, str]:
+    return {k: v[0] for k, v in parse_qs(url.split("?", 1)[1]).items()}
+
+
+def test_checkpoint_urls_dedupe_cells_batch_by_50_and_reach_the_last_eta() -> None:
+    now = T0 + timedelta(minutes=50)
+    queries = [WeatherQuery(30 + i * 0.01, -100.0, T0 + timedelta(hours=1)) for i in range(60)]
+    queries += [WeatherQuery(30.001, -100.001, T0 + timedelta(hours=9, minutes=40))]  # same cell
+    urls = checkpoint_request_urls(queries, now)
+
+    assert len(urls) == 2  # 60 distinct cells -> 50 + 10
+    first, second = (url_params(u) for u in urls)
+    assert len(first["latitude"].split(",")) == 50
+    assert len(second["latitude"].split(",")) == 10
+    # Last ETA 17:40 rounds to 18:00, 10 h after the current hour (08:00), plus 2 h of margin.
+    assert first["forecast_hours"] == "12"
+    assert first["past_hours"] == "1"
+    assert first["timezone"] == "auto"
+
+
+def test_series_urls_use_a_gmt_window_in_batches_of_100() -> None:
+    locations = [(30 + i * 0.01, -100.0) for i in range(250)]
+    urls = series_request_urls(locations, T0 + timedelta(minutes=20), 49)
+    assert len(urls) == 3
+    params = url_params(urls[0])
+    assert params["timezone"] == "GMT"
+    assert params["start_hour"] == "2026-12-14T08:00"
+    assert params["end_hour"] == "2026-12-16T08:00"
+    assert len(url_params(urls[2])["latitude"].split(",")) == 50

@@ -11,6 +11,12 @@
   show checkpoint ETAs in local time when a trip crosses timezones.
 - Each checkpoint uses the forecast hour nearest to its ETA. Precipitation values are the
   sum over the preceding hour, i.e. an hourly rate.
+
+Browser relay: Open-Meteo's free quota is per IP, and free hosting shares outbound IPs, so the
+deployed frontend downloads the forecasts itself. The backend builds the exact request URLs
+(`checkpoint_request_urls`, `series_request_urls`) and parses what the browser sends back
+(`samples_from_relayed`, `series_from_relayed`) with the same unit checks. Relayed data is
+validated against the requested locations and never written to the shared cache.
 """
 
 from collections.abc import Sequence
@@ -30,6 +36,7 @@ FORECAST_DAYS = 7  # covers a departure up to 48 h out plus multi-day trips
 LOCATIONS_PER_REQUEST = 50  # keeps the URL comfortably short
 SERIES_LOCATIONS_PER_REQUEST = 100  # heatmap batches: ~1.5 s and ~200 KB each for 49 hours
 MAX_PARALLEL_REQUESTS = 4
+RELAY_COORDINATE_TOLERANCE_DEG = 0.25  # Open-Meteo answers with its grid cell's coordinates
 
 _TO_INCHES = {"inch": 1.0, "mm": 1 / 25.4, "cm": 1 / 2.54}
 _TO_MPH = {"mp/h": 1.0, "mph": 1.0, "km/h": 0.621371, "m/s": 2.236936, "kn": 1.150779}
@@ -37,6 +44,10 @@ _TO_MPH = {"mp/h": 1.0, "mph": 1.0, "km/h": 0.621371, "m/s": 2.236936, "kn": 1.1
 
 class WeatherError(Exception):
     """Open-Meteo failed or has no forecast for a requested time."""
+
+
+class RelayedWeatherError(WeatherError):
+    """Forecast data relayed by the browser is malformed or doesn't match the request."""
 
 
 @dataclass(frozen=True)
@@ -72,6 +83,153 @@ def _convert(value: float | None, unit: str, table: dict[str, float], name: str)
     if unit not in table:
         raise WeatherError(f"Unexpected unit '{unit}' for {name}.")
     return (value or 0.0) * table[unit]
+
+
+def _params(locations: Sequence[tuple[float, float]], window: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "latitude": ",".join(f"{lat:.2f}" for lat, _ in locations),
+        "longitude": ",".join(f"{lon:.2f}" for _, lon in locations),
+        "hourly": ",".join(HOURLY_VARIABLES),
+        "wind_speed_unit": "mph",
+        "precipitation_unit": "inch",
+        "timeformat": "unixtime",
+        **window,
+    }
+
+
+def _chunks(
+    locations: Sequence[tuple[float, float]], size: int
+) -> list[Sequence[tuple[float, float]]]:
+    return [locations[i : i + size] for i in range(0, len(locations), size)]
+
+
+def _url(locations: Sequence[tuple[float, float]], window: dict[str, Any]) -> str:
+    url = requests.Request("GET", FORECAST_URL, params=_params(locations, window)).prepare().url
+    assert url is not None
+    return url
+
+
+def _series_window(start: datetime, hours: int) -> dict[str, str]:
+    end = start + timedelta(hours=hours - 1)
+    return {
+        "timezone": "GMT",  # start_hour/end_hour are read in this timezone
+        "start_hour": start.strftime("%Y-%m-%dT%H:%M"),
+        "end_hour": end.strftime("%Y-%m-%dT%H:%M"),
+    }
+
+
+def _utc_hour(moment: datetime) -> datetime:
+    return moment.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+
+
+def checkpoint_locations(queries: Sequence[WeatherQuery]) -> list[tuple[float, float]]:
+    """The distinct rounded (lat, lon) cells for the queries, in request order."""
+    return sorted({_location_key(q.lat, q.lon) for q in queries})
+
+
+def checkpoint_request_urls(queries: Sequence[WeatherQuery], now: datetime) -> list[str]:
+    """Open-Meteo URLs covering every query's forecast hour, for the browser to download.
+
+    `forecast_hours` counts from the current hour whatever each location's timezone is, so
+    `timezone=auto` still gives every checkpoint its local timezone. `past_hours=1` keeps the
+    current hour available if the clock ticks over before the browser sends the request.
+    """
+    last_hour = max(nearest_hour(q.at) for q in queries)
+    hours_ahead = int((last_hour - _utc_hour(now)).total_seconds() // 3600)
+    window = {"timezone": "auto", "forecast_hours": max(hours_ahead, 0) + 2, "past_hours": 1}
+    return [
+        _url(chunk, window)
+        for chunk in _chunks(checkpoint_locations(queries), LOCATIONS_PER_REQUEST)
+    ]
+
+
+def series_request_urls(
+    locations: Sequence[tuple[float, float]], start: datetime, hours: int
+) -> list[str]:
+    """Open-Meteo URLs for `hours` hourly values from `start`, for the browser to download."""
+    window = _series_window(_utc_hour(start), hours)
+    return [_url(chunk, window) for chunk in _chunks(locations, SERIES_LOCATIONS_PER_REQUEST)]
+
+
+def _check_relayed(
+    forecasts: Sequence[Any], locations: Sequence[tuple[float, float]]
+) -> list[list[WeatherSample]]:
+    """Parse relayed forecasts, one per requested location and in the same order."""
+    if len(forecasts) != len(locations):
+        raise RelayedWeatherError(
+            f"Expected forecasts for {len(locations)} locations, got {len(forecasts)}."
+        )
+    parsed = []
+    for (lat, lon), forecast in zip(locations, forecasts, strict=True):
+        try:
+            got_lat, got_lon = float(forecast["latitude"]), float(forecast["longitude"])
+            samples = WeatherClient._parse_samples(forecast)
+        except RelayedWeatherError:
+            raise
+        except WeatherError as exc:  # e.g. an unknown unit
+            raise RelayedWeatherError(str(exc)) from exc
+        except (KeyError, TypeError, IndexError, ValueError) as exc:
+            raise RelayedWeatherError("Relayed forecast data is malformed.") from exc
+        if (
+            abs(got_lat - lat) > RELAY_COORDINATE_TOLERANCE_DEG
+            or abs(got_lon - lon) > RELAY_COORDINATE_TOLERANCE_DEG
+        ):
+            raise RelayedWeatherError(
+                f"A relayed forecast is for ({got_lat:.2f}, {got_lon:.2f}), "
+                f"not the requested ({lat:.2f}, {lon:.2f})."
+            )
+        parsed.append(samples)
+    return parsed
+
+
+def samples_from_relayed(
+    queries: Sequence[WeatherQuery], forecasts: Sequence[Any]
+) -> list[WeatherSample]:
+    """Like `WeatherClient.samples`, from forecasts the browser downloaded."""
+    locations = checkpoint_locations(queries)
+    by_key = {
+        _cache_key(location, sample.forecast_time): sample
+        for location, samples in zip(locations, _check_relayed(forecasts, locations), strict=True)
+        for sample in samples
+    }
+    result = []
+    for q in queries:
+        key = _cache_key(_location_key(q.lat, q.lon), nearest_hour(q.at))
+        if key not in by_key:
+            raise RelayedWeatherError(
+                f"Relayed forecasts have no data for {q.at.isoformat()} "
+                f"at ({q.lat:.2f}, {q.lon:.2f})."
+            )
+        result.append(by_key[key])
+    return result
+
+
+def series_from_relayed(
+    locations: Sequence[tuple[float, float]],
+    start: datetime,
+    hours: int,
+    forecasts: Sequence[Any],
+) -> list[list[WeatherSample]]:
+    """Like `WeatherClient.hourly_series`, from forecasts the browser downloaded."""
+    try:
+        return _ordered_series(_check_relayed(forecasts, locations), _utc_hour(start), hours)
+    except RelayedWeatherError:
+        raise
+    except WeatherError as exc:
+        raise RelayedWeatherError(str(exc)) from exc
+
+
+def _ordered_series(
+    parsed: list[list[WeatherSample]], start: datetime, hours: int
+) -> list[list[WeatherSample]]:
+    expected = [start + timedelta(hours=h) for h in range(hours)]
+    series = []
+    for samples in parsed:
+        by_time = {s.forecast_time: s for s in samples}
+        if any(t not in by_time for t in expected):
+            raise WeatherError("Open-Meteo returned an incomplete hourly forecast.")
+        series.append([by_time[t] for t in expected])
+    return series
 
 
 class WeatherClient:
@@ -112,36 +270,20 @@ class WeatherClient:
 
         Returns [location][hour]. Batches run in parallel, so 300 locations take ~one round trip.
         """
-        start = start.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
-        end = start + timedelta(hours=hours - 1)
-        window = {
-            "timezone": "GMT",  # start_hour/end_hour are read in this timezone
-            "start_hour": start.strftime("%Y-%m-%dT%H:%M"),
-            "end_hour": end.strftime("%Y-%m-%dT%H:%M"),
-        }
-        chunks = [
-            locations[i : i + SERIES_LOCATIONS_PER_REQUEST]
-            for i in range(0, len(locations), SERIES_LOCATIONS_PER_REQUEST)
-        ]
+        start = _utc_hour(start)
+        window = _series_window(start, hours)
+        chunks = _chunks(locations, SERIES_LOCATIONS_PER_REQUEST)
         with ThreadPoolExecutor(max_workers=MAX_PARALLEL_REQUESTS) as pool:
             responses = list(pool.map(lambda chunk: self._request(chunk, window), chunks))
-
-        expected = [start + timedelta(hours=h) for h in range(hours)]
-        series = []
-        for forecast in (f for batch in responses for f in batch):
-            samples = {s.forecast_time: s for s in self._parse_samples(forecast)}
-            if any(t not in samples for t in expected):
-                raise WeatherError("Open-Meteo returned an incomplete hourly forecast.")
-            series.append([samples[t] for t in expected])
-        return series
+        parsed = [self._parse_samples(f) for batch in responses for f in batch]
+        return _ordered_series(parsed, start, hours)
 
     def _fetch_and_cache(
         self, locations: Sequence[tuple[float, float]]
     ) -> dict[str, WeatherSample]:
         entries: dict[str, WeatherSample] = {}
         window = {"timezone": "auto", "forecast_days": FORECAST_DAYS}
-        for start in range(0, len(locations), LOCATIONS_PER_REQUEST):
-            chunk = locations[start : start + LOCATIONS_PER_REQUEST]
+        for chunk in _chunks(locations, LOCATIONS_PER_REQUEST):
             for location, forecast in zip(chunk, self._request(chunk, window), strict=True):
                 for sample in self._parse_samples(forecast):
                     entries[_cache_key(location, sample.forecast_time)] = sample
@@ -151,15 +293,7 @@ class WeatherClient:
     def _request(
         self, locations: Sequence[tuple[float, float]], window: dict[str, Any]
     ) -> list[dict[str, Any]]:
-        params = {
-            "latitude": ",".join(f"{lat:.2f}" for lat, _ in locations),
-            "longitude": ",".join(f"{lon:.2f}" for _, lon in locations),
-            "hourly": ",".join(HOURLY_VARIABLES),
-            "wind_speed_unit": "mph",
-            "precipitation_unit": "inch",
-            "timeformat": "unixtime",
-            **window,
-        }
+        params = _params(locations, window)
         try:
             response = self.session.request(
                 "GET", FORECAST_URL, params=params, timeout=self.timeout
